@@ -155,5 +155,9 @@ while IFS= read -r f; do
     die "$f failed and was rolled back; later files were not run"
   fi
   cat "$WORK/err" >&2
+  # psql exits 0 when the file swallows the rest of the script (COPY FROM STDIN)
+  # or quits it, and the transaction is then rolled back. Believe only the row.
+  recorded="$(ask "SELECT count(*) FROM $LEDGER WHERE filename = '$f'")"
+  [ "$recorded" = 1 ] || die "$f ended without being recorded, so it is not applied (COPY FROM STDIN or a psql command in it?). Later files were not run; inspect the database before running again"
 done < "$WORK/pending"
 echo "Done: $pending_count migration(s) applied"

@@ -125,10 +125,13 @@ try() { # try DESCRIPTION EXPECTED_TEXT SQL: a file that must be refused
 try "unbalanced COMMIT" "COMMIT; line(s)" 'CREATE TABLE six (id INT);\nCOMMIT;\n'
 try "indented COMMIT" "transaction control" 'CREATE TABLE six (id INT);\n  COMMIT;\n'
 try "ROLLBACK" "transaction control" 'CREATE TABLE six (id INT);\nROLLBACK;\n'
-try "psql command" "psql command" 'CREATE TABLE six (id INT);\n\\\\q\n'
+try "psql command" "psql command" 'CREATE TABLE six (id INT);\n\\q\n'
 try "unterminated string" "failed and was rolled back" "CREATE TABLE six (id INT);\nSELECT 'x;\n"
 try "unterminated comment" "failed and was rolled back" 'CREATE TABLE six (id INT);\n/* x\n'
 try "COMMIT after another statement" "transaction control" 'CREATE TABLE six (id INT); COMMIT;\n'
+# psql exits 0 for these two, having rolled everything back.
+try "COPY FROM STDIN swallows the rest" "ended without being recorded" 'CREATE TABLE six (t TEXT);\nCOPY six FROM STDIN;\nx\n'
+try "psql command after a statement" "ended without being recorded" 'CREATE TABLE six (id INT); \\q\n'
 # This spelling slips past the text check; the ledger row must not.
 printf 'SELECT 1;\nCOMMIT /* x */;\n' > "$syn/00006_six.sql"
 refuses "hidden COMMIT: fails" "committed or rolled back partway" runner apply

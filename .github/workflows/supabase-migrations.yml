@@ -19,8 +19,10 @@ on:
         type: string
         default: ''
 
+# GitHub keeps one waiting run per group and cancels the one it replaces. Plans
+# get their own group so that asking for one cannot cancel a waiting migration.
 concurrency:
-  group: supabase-migrations-production
+  group: supabase-migrations-production${{ inputs.plan_only && '-plan' || '' }}
   cancel-in-progress: false
 
 permissions:
@@ -97,6 +99,16 @@ jobs:
           case "$USERINFO" in
             *@*) USERINFO="${USERINFO%@*}"; case "$USERINFO" in *:*) mask "${USERINFO#*:}" ;; esac ;;
           esac
+          # psql and pg_dump name the host and its address when they cannot connect.
+          HOST="${CLEANED#*://}"; HOST="${HOST##*@}"; HOST="${HOST%%[/?]*}"
+          case "$HOST" in
+            \[*) HOST="${HOST#\[}"; HOST="${HOST%%]*}" ;;
+            *) HOST="${HOST%%:*}" ;;
+          esac
+          mask "$HOST"
+          if [ -n "$HOST" ]; then
+            { getent ahosts "$HOST" || true; } | awk '{ print $1 }' | sort -u | while read -r ip; do mask "$ip"; done
+          fi
 
           # Expose the cleaned value to every subsequent step.
           echo "DB_URL=$CLEANED" >> "$GITHUB_ENV"

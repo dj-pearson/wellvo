@@ -129,6 +129,9 @@ the last `ERROR:` line of the failed step.
   and merge.
 - *committed or rolled back partway*: the file ended the transaction itself, so
   some of it may be live. Compare the database with the file before any rerun.
+- *ended without being recorded*: the file stopped psql before the end, usually
+  with `COPY ... FROM STDIN` or a `\q`. It was rolled back unless it also ended
+  the transaction itself. Use `INSERT` instead, and check the database first.
 - *no migration ledger*: do **First run**.
 
 ## Restore
