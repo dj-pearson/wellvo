@@ -67,7 +67,7 @@ Two optional fields are accepted:
     "title_bank_id": "…",
     "cluster": "jtbd",
     "provider": "anthropic",
-    "model": "claude-sonnet-4-6",
+    "model": "claude-sonnet-5-5",
     "input_tokens": 1842,
     "output_tokens": 3650,
     "generated_at": "2026-04-21T14:22:11.000Z"
@@ -110,7 +110,8 @@ These are consumed by `edge-functions/shared/ai.ts` and are safe to share:
 | `AI_DEFAULT_PROVIDER`  | `anthropic` (preferred) or `openai`                            |
 | `ANTHROPIC_API_KEY`    | Anthropic key                                                  |
 | `OPENAI_GLOBAL_API`    | OpenAI key (fallback)                                          |
-| `DEFAULT_AI_MODEL`     | e.g. `claude-sonnet-4-6`                                       |
+| `DEFAULT_AI_MODEL`     | e.g. `claude-sonnet-5-5` (the code's fallback when unset)      |
+| `LIGHTWEIGHT_AI_MODEL` | e.g. `claude-haiku-5-5` (the code's fallback when both unset)  |
 | `AI_ENABLE_CACHING`    | `true` to enable Anthropic system-prompt caching (recommended) |
 | `AI_TIMEOUT_MS`        | Default 60000 — bump to 120000 for long articles               |
 
