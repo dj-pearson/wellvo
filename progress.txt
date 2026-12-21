@@ -4760,3 +4760,19 @@ background, offline queue without network lookups, stale reminders).
   server-side; App Store Connect privacy answers drop "Photos or Videos";
   confirm trial length in ASC vs Terms.tsx; CLAUDE.md still mentions
   Package.swift; App Store receipt verification (staged backend) not done.
+
+================================================================================
+2026-12-21 - Top-ten loop, wave 1 (claude/friendly-gates-bw3g67)
+================================================================================
+
+  Each story: one agent builds in its own worktree, a second tries to break it.
+  TOP-001: DONE - Need Help / Call Me always alert owner and viewers (00055)
+  TOP-002: DONE - dispatch_outbox retries prompts and escalations (00056)
+  TOP-003: DONE - migration ledger, encrypted backups, honest deploy checks
+  TOP-004: DONE - Android compiles; 102 tests per variant
+  Review caught: a help request that reached nobody answered 200; viewer alerts
+  cancelled mid-retry; database read errors counted as delivered; the runner
+  reporting success for a rolled-back migration.
+  Combined after merge: deno 70 passed; 57 migrations applied, 2 SQL test files
+  ok; release scripts ok; gradle test assembleDebug ok.
+  Added TOP-019 (edge image gate), TOP-020 (Android signals), TOP-021 (grants).
