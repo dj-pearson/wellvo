@@ -114,8 +114,54 @@ function resolveModel(size: AiModelSize, provider: Provider): string {
   }
   const defaultModel = env("DEFAULT_AI_MODEL");
   if (defaultModel) return defaultModel;
-  // Sensible fallbacks
-  return provider === "anthropic" ? "claude-sonnet-4-6" : "gpt-4o-mini";
+  if (provider === "openai") return "gpt-4o-mini";
+  return size === "lightweight" ? ANTHROPIC_LIGHTWEIGHT_MODEL : ANTHROPIC_DEFAULT_MODEL;
+}
+
+/** Used when DEFAULT_AI_MODEL / LIGHTWEIGHT_AI_MODEL are unset. */
+export const ANTHROPIC_DEFAULT_MODEL = "claude-sonnet-5-5";
+export const ANTHROPIC_LIGHTWEIGHT_MODEL = "claude-haiku-5-5";
+
+/**
+ * What a given Claude model accepts. Claude 4.6 and older take temperature,
+ * an assistant prefill and a forced tool_choice, and run without thinking
+ * unless asked. The current generation does not:
+ *   - temperature (non-default) and prefill return a 400;
+ *   - Sonnet 5.5, Opus 5.5 and Fable/Mythos 5.1+ return a 400 on a forced
+ *     tool_choice ("any" / "tool"), so it is sent as "auto" plus an
+ *     instruction naming the tool;
+ *   - thinking is on by default and counts against max_tokens, which would
+ *     truncate the small budgets the callers use (500-8000). It is switched
+ *     off where the model allows it (Sonnet 5.5: "between_tools"; the others:
+ *     "disabled") and kept cheap with effort "low" where it cannot be.
+ * Unknown model ids are treated as current, which only drops parameters.
+ */
+export interface AnthropicModelProfile {
+  legacy: boolean;
+  forcedToolChoice: boolean;
+  thinking?: Record<string, unknown>;
+  effort?: "low";
+  /** Server-side refusal fallback (beta server-side-fallback-2026-07-01). */
+  refusalFallback: boolean;
+}
+
+export function anthropicProfile(model: string): AnthropicModelProfile {
+  const m = model.toLowerCase();
+  const legacy = /^claude-(3|instant|2)/.test(m) ||
+    /^claude-(opus|sonnet|haiku)-4(-[0-6])?(-\d{8}|-latest)?$/.test(m);
+  if (legacy) return { legacy: true, forcedToolChoice: true, refusalFallback: false };
+  if (/^claude-sonnet-5-5/.test(m)) {
+    return { legacy: false, forcedToolChoice: false, thinking: { type: "between_tools" }, refusalFallback: true };
+  }
+  if (/^claude-opus-5-5/.test(m)) {
+    return { legacy: false, forcedToolChoice: false, effort: "low", refusalFallback: true };
+  }
+  if (/^claude-(fable|mythos)-/.test(m)) {
+    const forced = /^claude-(fable|mythos)-5$/.test(m);
+    return { legacy: false, forcedToolChoice: forced, effort: "low", refusalFallback: /-5-[12]/.test(m) };
+  }
+  // Haiku 5.5, Sonnet 5, Opus 5, Opus 4.7 / 4.8 and anything newer we do not know.
+  return { legacy: false, forcedToolChoice: true, thinking: { type: "disabled" }, refusalFallback: false };
 }
 
 function resolveTemperature(opt?: number): number {
@@ -184,6 +230,66 @@ async function fetchWithRetry(
   throw new AiError(`AI request failed: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
 }
 
+/**
+ * Shape the Messages API body for `model` (see anthropicProfile). Exported so
+ * the per-model differences are testable without a network call.
+ */
+export function buildAnthropicRequest(
+  opts: AiGenerateOptions,
+  model: string,
+  systemBlocks?: Array<Record<string, unknown>>,
+): { body: Record<string, unknown>; headers: Record<string, string> } {
+  const profile = anthropicProfile(model);
+  const headers: Record<string, string> = {};
+  const system = systemBlocks ? [...systemBlocks] : [];
+
+  const messages: Array<{ role: string; content: string }> = opts.messages.map((m) => ({
+    role: m.role,
+    content: m.content,
+  }));
+  // Prefill is a 400 on current models; the callers that want JSON-only
+  // output also pass tools or `json`, so dropping it changes no output.
+  if (opts.prefill && profile.legacy) {
+    messages.push({ role: "assistant", content: opts.prefill });
+  }
+
+  const body: Record<string, unknown> = {
+    model,
+    max_tokens: opts.maxTokens ?? 4096,
+    messages,
+  };
+  if (profile.legacy) body.temperature = resolveTemperature(opts.temperature);
+  if (profile.thinking) body.thinking = profile.thinking;
+  if (profile.effort) body.output_config = { effort: profile.effort };
+  if (profile.refusalFallback) {
+    body.fallbacks = "default";
+    headers["anthropic-beta"] = "server-side-fallback-2026-07-01";
+  }
+
+  if (opts.tools && opts.tools.length > 0) {
+    body.tools = opts.tools;
+  }
+  if (opts.toolChoice) {
+    const forced = opts.toolChoice.type === "tool" || opts.toolChoice.type === "any";
+    if (forced && !profile.forcedToolChoice) {
+      body.tool_choice = { type: "auto" };
+      // Appended as its own block, after the cached system prompt, so the
+      // cache prefix is unchanged.
+      system.push({
+        type: "text",
+        text: opts.toolChoice.type === "tool"
+          ? `Respond only by calling the \`${opts.toolChoice.name}\` tool. Do not reply with plain text.`
+          : "Respond only by calling one of the provided tools. Do not reply with plain text.",
+      });
+    } else {
+      body.tool_choice = opts.toolChoice;
+    }
+  }
+  if (system.length > 0) body.system = system;
+
+  return { body, headers };
+}
+
 async function callAnthropic(opts: AiGenerateOptions): Promise<AiGenerateResult> {
   const apiKey = env("ANTHROPIC_API_KEY") || env("CLAUDE_API_KEY")!;
   const model = resolveModel(opts.modelSize ?? "default", "anthropic");
@@ -197,23 +303,7 @@ async function callAnthropic(opts: AiGenerateOptions): Promise<AiGenerateResult>
       ]
     : undefined;
 
-  const messages = opts.messages.map((m) => ({ role: m.role, content: m.content }));
-  if (opts.prefill) {
-    messages.push({ role: "assistant", content: opts.prefill });
-  }
-  const body: Record<string, unknown> = {
-    model,
-    max_tokens: opts.maxTokens ?? 4096,
-    temperature: resolveTemperature(opts.temperature),
-    messages,
-  };
-  if (systemBlocks) body.system = systemBlocks;
-  if (opts.tools && opts.tools.length > 0) {
-    body.tools = opts.tools;
-  }
-  if (opts.toolChoice) {
-    body.tool_choice = opts.toolChoice;
-  }
+  const { body, headers: extraHeaders } = buildAnthropicRequest(opts, model, systemBlocks);
 
   const res = await fetchWithRetry(
     "https://api.anthropic.com/v1/messages",
@@ -223,6 +313,7 @@ async function callAnthropic(opts: AiGenerateOptions): Promise<AiGenerateResult>
         "Content-Type": "application/json",
         "x-api-key": apiKey,
         "anthropic-version": "2023-06-01",
+        ...extraHeaders,
       },
       body: JSON.stringify(body),
     },
@@ -236,6 +327,11 @@ async function callAnthropic(opts: AiGenerateOptions): Promise<AiGenerateResult>
   }
 
   const data = await res.json();
+
+  if (data.stop_reason === "refusal") {
+    const category = data.stop_details?.category ?? "unspecified";
+    throw new AiError(`Anthropic declined the request (refusal, category ${category})`);
+  }
 
   // Prefer tool_use output when tools were specified — Anthropic returns the
   // arguments as an already-parsed object, so serializing it with JSON.stringify
@@ -254,7 +350,7 @@ async function callAnthropic(opts: AiGenerateOptions): Promise<AiGenerateResult>
         .join("");
     }
   }
-  if (opts.prefill && !opts.tools) {
+  if (opts.prefill && !opts.tools && anthropicProfile(model).legacy) {
     textContent = opts.prefill + textContent;
   }
 
