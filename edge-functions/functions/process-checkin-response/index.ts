@@ -5,6 +5,19 @@ import { sendFCMNotification, buildFCMAlertPayload } from "../../shared/fcm.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 import { isValidUUID, isValidTimezone, validateLocationFields, sanitizeDisplayName, truncateString, coerceNumericFields } from "../../shared/validation.ts";
 import { localDateString, localDayBoundsUTC, resolveOccurredAt, formatOccurredAt } from "../../shared/checkin-time.ts";
+import {
+  buildUrgentAlertText,
+  buildUrgentSMS,
+  pickDuplicateOfRoutine,
+  planUrgentAlert,
+  runExclusive,
+  URGENT_DEDUP_WINDOW_MS,
+  urgentAlertType,
+} from "../../shared/urgent-response.ts";
+import type { PriorAlert, UrgentAlertType } from "../../shared/urgent-response.ts";
+import { selectAlertRecipients } from "../../shared/alert-fanout.ts";
+import { deliverAlert } from "../../shared/alert-delivery.ts";
+import { logError } from "../../shared/logger.ts";
 
 function haversineDistance(
   lat1: number, lon1: number,
@@ -187,8 +200,8 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
   const isBackfill = localDateString(receiverTz) !== localDateString(receiverTz, occurredAt);
   // Dedup within the receiver's local day. When a slot_key is supplied, dedup
   // per slot so multiple windows/day stay distinct; otherwise fall back to the
-  // legacy day-level dedup. `order + limit(1)` (instead of maybeSingle over the
-  // whole day) is required now that a day can legitimately hold multiple rows.
+  // legacy day-level dedup. Several rows can match: a day can hold more than
+  // one window, and since 00055 an urgent response beside the routine one.
   let existingQuery = supabaseAdmin
     .from("checkins")
     .select()
@@ -199,12 +212,16 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
   if (slotKey !== null) {
     existingQuery = existingQuery.eq("slot_key", slotKey);
   }
-  const { data: existingCheckIn } = await existingQuery
+  const { data: existingRows } = await existingQuery
     .order("checked_in_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .limit(50);
+  const existingCheckIn = pickDuplicateOfRoutine((existingRows ?? []) as Record<string, unknown>[]);
 
-  if (existingCheckIn) {
+  // Decided before the dedup below: a request for help is never a duplicate of
+  // the morning's "I'm OK" (TOP-001).
+  const alertType = urgentAlertType(responseType, body.kid_response_type);
+
+  if (existingCheckIn && !alertType) {
     // Already checked in today — return existing check-in (not an error)
     // Still mark pending requests as checked_in below
     return markRequestsAndRespond(receiverId, familyId, existingCheckIn, isBackfill);
@@ -253,65 +270,32 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
   // collided and the morning one failed.
   insertData.local_date = localDateString(receiverTz, occurredAt);
 
-  let { data: checkIn, error: checkInError } = await supabaseAdmin
-    .from("checkins")
-    .insert(insertData)
-    .select()
-    .single();
-
-  // The edge deploy is not gated on the migration run, so this can reach
-  // production before 00053 adds checkins.local_date. Never lose a check-in
-  // over that: retry without the column (dedup then falls back to the lookup
-  // above, exactly as before 00053).
-  if (checkInError && isMissingLocalDateColumn(checkInError)) {
-    delete insertData.local_date;
-    ({ data: checkIn, error: checkInError } = await supabaseAdmin
-      .from("checkins")
-      .insert(insertData)
-      .select()
-      .single());
-  }
-
-  if (checkInError?.code === "23505") {
-    // A concurrent check-in for the same local day and slot won the race (e.g.
-    // the widget and the app at once). It is the same check-in: answer with
-    // that row instead of a 500 the client would surface as a failure.
-    let winnerQuery = supabaseAdmin
-      .from("checkins")
-      .select()
-      .eq("receiver_id", receiverId)
-      .eq("family_id", familyId)
-      .eq("local_date", insertData.local_date as string);
-    winnerQuery = slotKey !== null
-      ? winnerQuery.eq("slot_key", slotKey)
-      : winnerQuery.is("slot_key", null);
-    const { data: winner } = await winnerQuery.limit(1).maybeSingle();
-    if (winner) {
-      return markRequestsAndRespond(receiverId, familyId, winner, isBackfill);
-    }
-  }
-
-  if (checkInError) {
-    return new Response(
-      JSON.stringify({ error: "Failed to record check-in" }),
-      { status: 500, headers: { "Content-Type": "application/json" } }
+  if (alertType) {
+    const urgent: UrgentResponse = {
+      receiverId, familyId, membershipId: membership.id, alertType, occurredAt,
+      receiverTz, isBackfill, insertData, existingCheckIn, body, distanceFromHome,
+    };
+    return await runExclusive(
+      `${familyId}:${receiverId}:${alertType}`,
+      () => handleUrgentResponse(urgent),
     );
   }
 
-  // Update battery level on user profile if provided
-  if (body.battery_level != null) {
-    await supabaseAdmin
-      .from("users")
-      .update({ last_battery_level: body.battery_level, last_seen_at: new Date().toISOString() })
-      .eq("id", receiverId);
+  const { row: checkIn, created } = await recordCheckin(insertData);
+  if (checkIn && !created) {
+    // A concurrent check-in for the same local day and slot won the race (e.g.
+    // the widget and the app at once). It is the same check-in: answer with
+    // that row instead of a 500 the client would surface as a failure.
+    return markRequestsAndRespond(receiverId, familyId, checkIn, isBackfill);
   }
+  if (!checkIn) return recordFailedResponse();
 
-  // Treat kid SOS the same as need_help for escalation purposes
-  const isUrgent = responseType === "need_help" || responseType === "call_me" || body.kid_response_type === "sos";
+  // Update battery level on user profile if provided
+  await updateBattery(receiverId, body.battery_level);
+
   const isKidInfoResponse = body.kid_response_type === "picking_me_up" || body.kid_response_type === "can_stay_longer";
 
-  // Handle urgent response types — create alerts and notify owner immediately
-  if (isUrgent || isKidInfoResponse) {
+  if (isKidInfoResponse) {
     const { data: family } = await supabaseAdmin
       .from("families")
       .select("owner_id")
@@ -326,164 +310,80 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
 
     const displayName = sanitizeDisplayName(receiver?.display_name || "A family member");
 
-    if (isUrgent) {
-      const effectiveType = body.kid_response_type === "sos" ? "need_help" : responseType;
-      // A late-delivered help request still has to reach the owner — they may
-      // not know about it at all — so it keeps its urgency. What changes is
-      // that it says when, rather than implying it just happened.
-      const whenSuffix = isBackfill
-        ? ` This was sent on ${formatOccurredAt(receiverTz, occurredAt.toISOString(), true)}; their phone was offline until now.`
-        : "";
-      const alertTitle = effectiveType === "need_help" ? "Help Requested" : "Call Requested";
-      const alertMessage = (effectiveType === "need_help"
-        ? `${displayName} checked in but indicated they need help.`
-        : `${displayName} checked in and is asking you to call them.`) + whenSuffix;
+    // Non-urgent kid responses — notify owner so they see it in their dashboard
+    const kidLabel = body.kid_response_type === "picking_me_up" ? "Pickup Requested" : "Wants to Stay Longer";
+    // Same rule as the urgent path: a late-delivered request says when it
+    // was sent, so "pick me up" from two days ago does not read as now.
+    const kidMessage = (body.kid_response_type === "picking_me_up"
+      ? `${displayName} is asking to be picked up.`
+      : `${displayName} is asking if they can stay longer.`)
+      + (isBackfill ? ` Sent on ${formatOccurredAt(receiverTz, occurredAt.toISOString(), true)}, delivered late.` : "");
 
-      // Create urgent alert
-      await supabaseAdmin.from("alerts").insert({
-        family_id: familyId,
-        receiver_id: receiverId,
-        type: effectiveType,
-        title: alertTitle,
-        message: alertMessage,
-        data: {
+    // Create non-urgent alert for owner dashboard
+    await supabaseAdmin.from("alerts").insert({
+      family_id: familyId,
+      receiver_id: receiverId,
+      type: body.kid_response_type,
+      title: kidLabel,
+      message: kidMessage,
+      data: {
+        checkin_id: checkIn.id,
+        latitude: body.latitude,
+        longitude: body.longitude,
+        location_label: body.location_label,
+        kid_response_type: body.kid_response_type,
+      },
+    });
+
+    // Send non-urgent push to owner
+    if (family?.owner_id) {
+      const { data: ownerTokens } = await supabaseAdmin
+        .from("push_tokens")
+        .select("token, platform")
+        .eq("user_id", family.owner_id)
+        .eq("is_active", true);
+
+      if (ownerTokens?.length) {
+        const infoPayload = {
+          aps: {
+            alert: { title: kidLabel, body: kidMessage },
+            sound: "default",
+            category: "KID_RESPONSE",
+            "thread-id": `kid-${familyId}`,
+            "interruption-level": "active" as const,
+          },
           checkin_id: checkIn.id,
-          latitude: body.latitude,
-          longitude: body.longitude,
-          distance_from_home_meters: distanceFromHome != null ? Math.round(distanceFromHome) : null,
-          kid_response_type: body.kid_response_type,
-        },
-      });
+          receiver_id: receiverId,
+          type: body.kid_response_type,
+        };
 
-      // Send urgent push to owner
-      if (family?.owner_id) {
-        const { data: ownerTokens } = await supabaseAdmin
-          .from("push_tokens")
-          .select("token, platform")
-          .eq("user_id", family.owner_id)
-          .eq("is_active", true);
+        const fcmData: Record<string, string> = {
+          checkin_id: String(checkIn.id),
+          receiver_id: receiverId!,
+          type: body.kid_response_type || "",
+          notification_type: "kid_response",
+        };
 
-        if (ownerTokens?.length) {
-          const urgentPayload = {
-            aps: {
-              alert: { title: alertTitle, body: alertMessage },
-              sound: "urgent.caf",
-              category: "URGENT_ALERT",
-              "interruption-level": "critical" as const,
-              "thread-id": `urgent-${familyId}`,
-            },
-            checkin_id: checkIn.id,
-            receiver_id: receiverId,
-            type: effectiveType,
-          };
-
-          const fcmData: Record<string, string> = {
-            checkin_id: String(checkIn.id),
-            receiver_id: receiverId!,
-            type: effectiveType,
-            notification_type: "urgent_alert",
-          };
-
-          const results = await Promise.all(
-            ownerTokens.map((t: { token: string; platform: string }) => {
-              if (t.platform === "android") {
-                return sendFCMNotification(t.token, buildFCMAlertPayload(alertTitle, alertMessage, fcmData));
-              }
-              return sendPushNotification(t.token, urgentPayload, { priority: 10 });
-            })
-          );
-
-          for (let i = 0; i < results.length; i++) {
-            const isInvalid =
-              results[i].statusCode === 410 ||
-              results[i].reason === "NOT_FOUND" ||
-              results[i].reason === "UNREGISTERED";
-            if (isInvalid) {
-              await supabaseAdmin
-                .from("push_tokens")
-                .update({ is_active: false })
-                .eq("token", ownerTokens[i].token);
-              console.log(`Deactivated invalid ${ownerTokens[i].platform} token for user ${family.owner_id}`);
+        const results = await Promise.all(
+          ownerTokens.map((t: { token: string; platform: string }) => {
+            if (t.platform === "android") {
+              return sendFCMNotification(t.token, buildFCMAlertPayload(kidLabel, kidMessage, fcmData));
             }
-          }
-        }
-      }
-    } else if (isKidInfoResponse) {
-      // Non-urgent kid responses — notify owner so they see it in their dashboard
-      const kidLabel = body.kid_response_type === "picking_me_up" ? "Pickup Requested" : "Wants to Stay Longer";
-      // Same rule as the urgent path: a late-delivered request says when it
-      // was sent, so "pick me up" from two days ago does not read as now.
-      const kidMessage = (body.kid_response_type === "picking_me_up"
-        ? `${displayName} is asking to be picked up.`
-        : `${displayName} is asking if they can stay longer.`)
-        + (isBackfill ? ` Sent on ${formatOccurredAt(receiverTz, occurredAt.toISOString(), true)}, delivered late.` : "");
+            return sendPushNotification(t.token, infoPayload, { priority: 5 });
+          })
+        );
 
-      // Create non-urgent alert for owner dashboard
-      await supabaseAdmin.from("alerts").insert({
-        family_id: familyId,
-        receiver_id: receiverId,
-        type: body.kid_response_type,
-        title: kidLabel,
-        message: kidMessage,
-        data: {
-          checkin_id: checkIn.id,
-          latitude: body.latitude,
-          longitude: body.longitude,
-          location_label: body.location_label,
-          kid_response_type: body.kid_response_type,
-        },
-      });
-
-      // Send non-urgent push to owner
-      if (family?.owner_id) {
-        const { data: ownerTokens } = await supabaseAdmin
-          .from("push_tokens")
-          .select("token, platform")
-          .eq("user_id", family.owner_id)
-          .eq("is_active", true);
-
-        if (ownerTokens?.length) {
-          const infoPayload = {
-            aps: {
-              alert: { title: kidLabel, body: kidMessage },
-              sound: "default",
-              category: "KID_RESPONSE",
-              "thread-id": `kid-${familyId}`,
-              "interruption-level": "active" as const,
-            },
-            checkin_id: checkIn.id,
-            receiver_id: receiverId,
-            type: body.kid_response_type,
-          };
-
-          const fcmData: Record<string, string> = {
-            checkin_id: String(checkIn.id),
-            receiver_id: receiverId!,
-            type: body.kid_response_type || "",
-            notification_type: "kid_response",
-          };
-
-          const results = await Promise.all(
-            ownerTokens.map((t: { token: string; platform: string }) => {
-              if (t.platform === "android") {
-                return sendFCMNotification(t.token, buildFCMAlertPayload(kidLabel, kidMessage, fcmData));
-              }
-              return sendPushNotification(t.token, infoPayload, { priority: 5 });
-            })
-          );
-
-          for (let i = 0; i < results.length; i++) {
-            const isInvalid =
-              results[i].statusCode === 410 ||
-              results[i].reason === "NOT_FOUND" ||
-              results[i].reason === "UNREGISTERED";
-            if (isInvalid) {
-              await supabaseAdmin
-                .from("push_tokens")
-                .update({ is_active: false })
-                .eq("token", ownerTokens[i].token);
-              console.log(`Deactivated invalid ${ownerTokens[i].platform} token for user ${family.owner_id}`);
-            }
+        for (let i = 0; i < results.length; i++) {
+          const isInvalid =
+            results[i].statusCode === 410 ||
+            results[i].reason === "NOT_FOUND" ||
+            results[i].reason === "UNREGISTERED";
+          if (isInvalid) {
+            await supabaseAdmin
+              .from("push_tokens")
+              .update({ is_active: false })
+              .eq("token", ownerTokens[i].token);
+            console.log(`Deactivated invalid ${ownerTokens[i].platform} token for user ${family.owner_id}`);
           }
         }
       }
@@ -577,6 +477,245 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
   }
 
   return markRequestsAndRespond(receiverId, familyId, checkIn, isBackfill);
+}
+
+interface UrgentResponse {
+  receiverId: string;
+  familyId: string;
+  membershipId: string;
+  alertType: UrgentAlertType;
+  occurredAt: Date;
+  receiverTz: string;
+  isBackfill: boolean;
+  insertData: Record<string, unknown>;
+  existingCheckIn: Record<string, unknown> | null;
+  body: ProcessCheckinRequest;
+  distanceFromHome: number | null;
+}
+
+/**
+ * Need Help, Call Me and kid SOS (TOP-001). Alerts the owner and every active
+ * viewer, whether or not the receiver has already checked in, and whether or not
+ * the check-in row could be written: recording it matters less than telling
+ * someone.
+ */
+async function handleUrgentResponse(u: UrgentResponse): Promise<Response> {
+  const { receiverId, familyId, alertType, occurredAt, body } = u;
+  const path = "/process-checkin-response";
+
+  // An alert is created after the response it reports, so nothing older than
+  // the window can match. The extra five minutes absorb clock drift between
+  // this container and the database.
+  const { data: priorAlerts, error: priorError } = await supabaseAdmin
+    .from("alerts")
+    .select("id, type, created_at, data")
+    .eq("receiver_id", receiverId)
+    .eq("family_id", familyId)
+    .eq("type", alertType)
+    .gte("created_at", new Date(occurredAt.getTime() - URGENT_DEDUP_WINDOW_MS - 5 * 60_000).toISOString())
+    .order("created_at", { ascending: false })
+    .limit(50);
+  if (priorError) {
+    logError("Repeat check failed, alerting anyway", priorError.message, { path, userId: receiverId });
+  }
+  const plan = planUrgentAlert((priorAlerts ?? []) as PriorAlert[], alertType, occurredAt);
+
+  let checkIn: Record<string, unknown> | null = null;
+  const priorCheckinId = plan.prior?.data?.checkin_id;
+  if (priorCheckinId) {
+    const { data } = await supabaseAdmin
+      .from("checkins")
+      .select()
+      .eq("id", priorCheckinId)
+      .eq("receiver_id", receiverId)
+      .maybeSingle();
+    checkIn = data;
+  }
+  if (!checkIn) {
+    const recorded = await recordCheckin(u.insertData);
+    checkIn = recorded.row;
+    // 00055 has not run yet: the day's row blocks this one. Use it and go on to
+    // the alert.
+    if (!checkIn && recorded.conflict) checkIn = u.existingCheckIn;
+    if (recorded.created) await updateBattery(receiverId, body.battery_level);
+  }
+
+  if (plan.action !== "skip") {
+    await sendUrgentAlert(u, checkIn, plan.prior?.id ?? null, path);
+  }
+
+  if (!checkIn) return recordFailedResponse();
+  return markRequestsAndRespond(receiverId, familyId, checkIn, u.isBackfill);
+}
+
+async function sendUrgentAlert(
+  u: UrgentResponse,
+  checkIn: Record<string, unknown> | null,
+  existingAlertId: string | null,
+  path: string,
+): Promise<void> {
+  const { receiverId, familyId, alertType, body } = u;
+  const [family, viewers, receiver, settings] = await Promise.all([
+    supabaseAdmin.from("families").select("owner_id").eq("id", familyId).maybeSingle(),
+    supabaseAdmin
+      .from("family_members")
+      .select("user_id")
+      .eq("family_id", familyId)
+      .eq("role", "viewer")
+      .eq("status", "active"),
+    supabaseAdmin.from("users").select("display_name").eq("id", receiverId).maybeSingle(),
+    supabaseAdmin
+      .from("receiver_settings")
+      .select("sms_escalation_enabled")
+      .eq("family_member_id", u.membershipId)
+      .maybeSingle(),
+  ]);
+  for (const lookup of [family, viewers, receiver, settings]) {
+    if (lookup.error) {
+      logError("Urgent alert lookup failed, continuing", lookup.error.message, { path, userId: receiverId });
+    }
+  }
+
+  const displayName = sanitizeDisplayName(receiver.data?.display_name || "A family member");
+  const { title, message } = buildUrgentAlertText(
+    alertType,
+    displayName,
+    u.isBackfill ? formatOccurredAt(u.receiverTz, u.occurredAt.toISOString(), true) : null,
+  );
+
+  // occurred_at and reached are what planUrgentAlert reads on a repeat.
+  const alertData: Record<string, unknown> = {
+    checkin_id: checkIn?.id ?? null,
+    latitude: body.latitude,
+    longitude: body.longitude,
+    distance_from_home_meters: u.distanceFromHome != null ? Math.round(u.distanceFromHome) : null,
+    kid_response_type: body.kid_response_type,
+    occurred_at: u.occurredAt.toISOString(),
+  };
+  let alertId = existingAlertId;
+  if (!alertId) {
+    const { data, error } = await supabaseAdmin
+      .from("alerts")
+      .insert({
+        family_id: familyId,
+        receiver_id: receiverId,
+        type: alertType,
+        title,
+        message,
+        data: alertData,
+      })
+      .select("id")
+      .single();
+    if (error) logError("Could not store urgent alert, sending anyway", error.message, { path, userId: receiverId });
+    alertId = data?.id ?? null;
+  }
+
+  const custom = {
+    ...(checkIn ? { checkin_id: String(checkIn.id) } : {}),
+    ...(alertId ? { alert_id: alertId } : {}),
+    receiver_id: receiverId,
+  };
+  const alertMessage = {
+    apns: {
+      aps: {
+        alert: { title, body: message },
+        sound: "urgent.caf",
+        category: "URGENT_ALERT",
+        "interruption-level": "critical" as const,
+        "thread-id": `urgent-${familyId}`,
+      },
+      ...custom,
+      type: alertType,
+    },
+    apnsOptions: { priority: 10 },
+    // The Android app picks the urgent channel and its Call Now button from
+    // `type`, and does not know "need_help" or "call_me": those fell through to
+    // its low-priority family-update channel.
+    fcm: buildFCMAlertPayload(title, message, {
+      ...custom,
+      type: "urgent_alert",
+      response_type: alertType,
+      notification_type: "urgent_alert",
+    }),
+    sms: buildUrgentSMS(message),
+  };
+
+  // No checkin_request_id on the log rows: retry_undelivered_notifications
+  // re-sends rows that carry one as a check-in prompt.
+  const { reached } = await deliverAlert({
+    recipients: selectAlertRecipients(
+      family.data?.owner_id,
+      (viewers.data ?? []).map((v: { user_id: string }) => v.user_id),
+      receiverId,
+    ),
+    messageFor: () => alertMessage,
+    smsEnabled: settings.data?.sms_escalation_enabled === true,
+    path,
+  });
+
+  if (alertId) {
+    const { error } = await supabaseAdmin
+      .from("alerts")
+      .update({ data: { ...alertData, reached: reached > 0 } })
+      .eq("id", alertId);
+    if (error) logError("Could not store urgent alert outcome", error.message, { path, userId: receiverId });
+  }
+}
+
+/**
+ * Insert a check-in. `created` is false when the unique index says the day and
+ * slot are taken; `row` is then the row that holds them, if it can be found.
+ */
+async function recordCheckin(
+  insertData: Record<string, unknown>,
+): Promise<{ row: Record<string, unknown> | null; created: boolean; conflict: boolean }> {
+  let { data, error } = await supabaseAdmin
+    .from("checkins")
+    .insert(insertData)
+    .select()
+    .single();
+
+  // The edge deploy is not gated on the migration run, so this can reach
+  // production before 00053 adds checkins.local_date. Never lose a check-in
+  // over that: retry without the column (dedup then falls back to the caller's
+  // lookup, exactly as before 00053).
+  if (error && isMissingLocalDateColumn(error)) {
+    const { local_date: _omitted, ...withoutLocalDate } = insertData;
+    ({ data, error } = await supabaseAdmin
+      .from("checkins")
+      .insert(withoutLocalDate)
+      .select()
+      .single());
+  }
+  if (!error) return { row: data, created: true, conflict: false };
+  if (error.code !== "23505") return { row: null, created: false, conflict: false };
+
+  let winnerQuery = supabaseAdmin
+    .from("checkins")
+    .select()
+    .eq("receiver_id", insertData.receiver_id as string)
+    .eq("family_id", insertData.family_id as string)
+    .eq("local_date", insertData.local_date as string);
+  winnerQuery = insertData.slot_key != null
+    ? winnerQuery.eq("slot_key", insertData.slot_key as string)
+    : winnerQuery.is("slot_key", null);
+  const { data: winner } = await winnerQuery.limit(1).maybeSingle();
+  return { row: winner, created: false, conflict: true };
+}
+
+async function updateBattery(receiverId: string, level: number | undefined): Promise<void> {
+  if (level == null) return;
+  await supabaseAdmin
+    .from("users")
+    .update({ last_battery_level: level, last_seen_at: new Date().toISOString() })
+    .eq("id", receiverId);
+}
+
+function recordFailedResponse(): Response {
+  return new Response(
+    JSON.stringify({ error: "Failed to record check-in" }),
+    { status: 500, headers: { "Content-Type": "application/json" } }
+  );
 }
 
 /** PostgREST's "column not in schema cache" (PGRST204) or Postgres 42703. */

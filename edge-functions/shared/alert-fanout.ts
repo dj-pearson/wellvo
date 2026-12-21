@@ -1,0 +1,185 @@
+/**
+ * Send one alert to several people over every channel they have, and record what
+ * happened to each of them (TOP-001; written so escalation-tick can use it too,
+ * TOP-006).
+ *
+ * No I/O of its own: the caller passes it in, so the outcome rules can be tested
+ * without APNs, Twilio or a database. alert-delivery.ts holds the real wiring.
+ */
+
+export interface AlertRecipient {
+  userId: string;
+  role: "owner" | "viewer";
+}
+
+export interface PushToken {
+  token: string;
+  platform: string;
+}
+
+export interface SendResult {
+  success: boolean;
+  statusCode?: number;
+  reason?: string;
+}
+
+export interface AlertLogRow {
+  user_id: string;
+  checkin_request_id: string | null;
+  type: "owner_alert" | "viewer_alert";
+  status: "sent" | "failed";
+  error_message: string | null;
+}
+
+export interface AlertDeps {
+  /** Active tokens. Throws when they cannot be read. */
+  getPushTokens(userId: string): Promise<PushToken[]>;
+  sendPush(token: PushToken, recipient: AlertRecipient): Promise<SendResult>;
+  deactivateToken(token: PushToken, userId: string): Promise<void>;
+  /** Phone number or null. Throws when it cannot be read. */
+  getPhone(userId: string): Promise<string | null>;
+  sendSMS(phone: string, recipient: AlertRecipient): Promise<SendResult>;
+  writeLog(row: AlertLogRow): Promise<void>;
+}
+
+export interface AlertOptions {
+  sms: boolean;
+  /** Set only when the alert is about that request: retries key off it. */
+  checkinRequestId?: string | null;
+  timeoutMs?: number;
+}
+
+export interface FanOutResult {
+  rows: AlertLogRow[];
+  /** People at least one channel accepted the alert for. */
+  reached: number;
+}
+
+/** One provider that never answers must not hold up everyone else's alert. */
+export const SEND_TIMEOUT_MS = 10_000;
+
+const MAX_ERROR_LENGTH = 500;
+
+/** Owner first, then each viewer once. Never the person the alert is about. */
+export function selectAlertRecipients(
+  ownerId: string | null | undefined,
+  viewerIds: string[],
+  subjectId: string,
+): AlertRecipient[] {
+  const seen = new Set([subjectId.toLowerCase()]);
+  const recipients: AlertRecipient[] = [];
+  const add = (userId: string, role: AlertRecipient["role"]) => {
+    const key = userId.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    recipients.push({ userId, role });
+  };
+  if (ownerId) add(ownerId, "owner");
+  for (const id of viewerIds) add(id, "viewer");
+  return recipients;
+}
+
+/** The provider says this token will never work again. */
+export function isDeadToken(result: SendResult): boolean {
+  return result.statusCode === 410 ||
+    result.reason === "NOT_FOUND" ||
+    result.reason === "UNREGISTERED";
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no response within ${ms}ms`)), ms);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Each channel returns null when it worked, else why it did not. */
+async function tryPush(r: AlertRecipient, deps: AlertDeps, ms: number): Promise<string | null> {
+  let tokens: PushToken[];
+  try {
+    tokens = await withTimeout(deps.getPushTokens(r.userId), ms);
+  } catch (error) {
+    return `push token lookup failed: ${errorText(error)}`;
+  }
+  if (tokens.length === 0) return "no active push tokens";
+
+  // Per token: apns.ts throws on a network or signing error, and one bad device
+  // must not abandon the others.
+  const results = await Promise.all(tokens.map(async (t): Promise<SendResult> => {
+    try {
+      return await withTimeout(deps.sendPush(t, r), ms);
+    } catch (error) {
+      return { success: false, reason: errorText(error) };
+    }
+  }));
+
+  for (let i = 0; i < results.length; i++) {
+    if (!results[i].success && isDeadToken(results[i])) {
+      await deps.deactivateToken(tokens[i], r.userId).catch(() => {});
+    }
+  }
+  if (results.some((x) => x.success)) return null;
+  const reasons = [...new Set(results.map((x) => x.reason || "unknown error"))];
+  return `push failed on ${results.length} device(s): ${reasons.join(", ")}`;
+}
+
+async function trySMS(r: AlertRecipient, deps: AlertDeps, ms: number): Promise<string | null> {
+  try {
+    const phone = await withTimeout(deps.getPhone(r.userId), ms);
+    if (!phone) return "SMS: no phone number on file";
+    const result = await withTimeout(deps.sendSMS(phone, r), ms);
+    return result.success ? null : `SMS failed: ${result.reason || "unknown error"}`;
+  } catch (error) {
+    return `SMS failed: ${errorText(error)}`;
+  }
+}
+
+/**
+ * The log row for one person. "sent" means at least one channel accepted the
+ * alert; a channel that did not work is named either way.
+ */
+export function buildAlertLogRow(
+  recipient: AlertRecipient,
+  channels: (string | null)[],
+  checkinRequestId: string | null,
+): AlertLogRow {
+  const failures = channels.filter((c): c is string => c !== null);
+  const delivered = failures.length < channels.length;
+  return {
+    user_id: recipient.userId,
+    checkin_request_id: checkinRequestId,
+    type: recipient.role === "owner" ? "owner_alert" : "viewer_alert",
+    status: delivered ? "sent" : "failed",
+    error_message: failures.length > 0
+      ? failures.join("; ").slice(0, MAX_ERROR_LENGTH)
+      : null,
+  };
+}
+
+/** Never throws: a failure for one person is their log row, not an exception. */
+export async function fanOutAlert(
+  recipients: AlertRecipient[],
+  deps: AlertDeps,
+  options: AlertOptions,
+): Promise<FanOutResult> {
+  const ms = options.timeoutMs ?? SEND_TIMEOUT_MS;
+  const rows = await Promise.all(recipients.map(async (r) => {
+    const channels = await Promise.all([
+      tryPush(r, deps, ms),
+      ...(options.sms ? [trySMS(r, deps, ms)] : []),
+    ]);
+    const row = buildAlertLogRow(r, channels, options.checkinRequestId ?? null);
+    await deps.writeLog(row).catch(() => {});
+    return row;
+  }));
+  return { rows, reached: rows.filter((r) => r.status === "sent").length };
+}
