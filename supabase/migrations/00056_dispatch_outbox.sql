@@ -11,7 +11,9 @@
 --   * dispatch_outbox: one row per prompt or escalation step, holding the
 --     request body and the pg_net id of the latest attempt.
 --   * enqueue_dispatch(): records the row and makes the first attempt. Both
---     producers call it; that call is their only difference from 00052.
+--     producers call it. The only other difference from 00052: escalation_tick
+--     marks a request missed once its alerts are settled, not while one is
+--     still being retried.
 --   * sweep_dispatch_outbox(): runs every minute and settles or resends rows.
 --
 -- pg_net FACTS THIS RELIES ON
@@ -248,7 +250,8 @@ REVOKE EXECUTE ON FUNCTION enqueue_dispatch(TEXT, UUID, JSONB) FROM PUBLIC, anon
 REVOKE EXECUTE ON FUNCTION sweep_dispatch_outbox() FROM PUBLIC, anon, authenticated;
 
 -- -----------------------------------------------------------------------------
--- 4. Producers. Bodies are 00052's; only the send differs.
+-- 4. Producers. Bodies are 00052's except for the send, and that escalation_tick
+--    does not mark a request missed while one of its alerts is still unconfirmed.
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION dispatch_scheduled_checkins()
 RETURNS void AS $$
@@ -440,10 +443,20 @@ BEGIN
           AND (cr.snoozed_until IS NULL OR cr.snoozed_until <= NOW())
     LOOP
         IF rec.escalation_step >= 3 THEN
-            UPDATE checkin_requests
+            -- Closing the request cancels its unconfirmed sends, so wait for
+            -- them: with a short reminder interval the viewers' alert may still
+            -- be retrying. Two hours outlasts every retry; the limit is there so
+            -- a stopped sweep cannot hold requests open for good.
+            UPDATE checkin_requests cr
             SET status = 'missed'
-            WHERE id = rec.request_id
-              AND status = 'pending';
+            WHERE cr.id = rec.request_id
+              AND cr.status = 'pending'
+              AND NOT EXISTS (
+                  SELECT 1 FROM dispatch_outbox o
+                  WHERE o.checkin_request_id = cr.id
+                    AND o.status IN ('sent', 'retry')
+                    AND GREATEST(o.created_at, cr.snoozed_until) > NOW() - INTERVAL '2 hours'
+              );
         ELSE
             UPDATE checkin_requests
             SET escalation_step = rec.escalation_step + 1,

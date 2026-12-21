@@ -55,6 +55,31 @@ async function deactivateInvalidTokens(
   }
 }
 
+/**
+ * True when a query failed, as opposed to matching no row, which `.single()`
+ * reports as PGRST116.
+ */
+function lookupFailed(error: { code?: string } | null): boolean {
+  return error != null && error.code !== "PGRST116";
+}
+
+/**
+ * Could not read who to alert, so not everyone was. The dispatch outbox
+ * (migration 00056) takes a 2xx as final and resends on a 503. Before that
+ * migration nothing reads the status.
+ */
+function lookupFailedResponse(step: number, userId?: string): Response {
+  logError("Escalation step could not look up its recipients", null, {
+    path: "/escalation-tick",
+    userId,
+    escalation_step: step,
+  });
+  return new Response(
+    JSON.stringify({ error: "Could not look up recipients", escalation_step: step }),
+    { status: 503, headers: { "Content-Type": "application/json" } }
+  );
+}
+
 interface EscalationRequest {
   request_id?: string;
   receiver_id: string;
@@ -183,11 +208,12 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
 
   if (escalation_step != null && escalation_step <= 1) {
     // Step 1: Second reminder to receiver
-    const { data: receiverTokens } = await supabaseAdmin
+    const { data: receiverTokens, error: receiverTokensError } = await supabaseAdmin
       .from("push_tokens")
       .select("token, platform")
       .eq("user_id", receiver_id)
       .eq("is_active", true);
+    if (receiverTokensError) return lookupFailedResponse(escalation_step, receiver_id);
 
     if (receiverTokens?.length) {
       // Carry the window this reminder is chasing, so a receiver who answers it
@@ -237,7 +263,7 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
     });
   } else if (escalation_step === 2) {
     // Step 2: Alert to Owner
-    const { data: ownerTokens } = await supabaseAdmin
+    const { data: ownerTokens, error: ownerTokensError } = await supabaseAdmin
       .from("push_tokens")
       .select("token, platform")
       .eq("user_id", owner_id)
@@ -299,14 +325,14 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
     }
 
     // SMS fallback for owner — send if push tokens are missing or as supplement
-    const { data: ownerUser } = await supabaseAdmin
+    const { data: ownerUser, error: ownerUserError } = await supabaseAdmin
       .from("users")
       .select("phone")
       .eq("id", owner_id)
       .single();
 
     // Check if SMS escalation is enabled for this receiver's settings
-    const { data: receiverMember } = await supabaseAdmin
+    const { data: receiverMember, error: memberError } = await supabaseAdmin
       .from("family_members")
       .select("id")
       .eq("user_id", receiver_id)
@@ -314,13 +340,15 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
       .single();
 
     let smsEnabled = false;
+    let settingsFailed = false;
     if (receiverMember) {
-      const { data: settings } = await supabaseAdmin
+      const { data: settings, error: settingsError } = await supabaseAdmin
         .from("receiver_settings")
         .select("sms_escalation_enabled")
         .eq("family_member_id", receiverMember.id)
         .single();
       smsEnabled = settings?.sms_escalation_enabled ?? false;
+      settingsFailed = lookupFailed(settingsError);
     }
 
     if (smsEnabled && ownerUser?.phone) {
@@ -354,14 +382,23 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
       status: delivered ? "sent" : "failed",
       error_message: delivered ? null : failures.join("; ") || "no delivery channel",
     });
+
+    // Checked last, so a channel that could still be read has been used.
+    if (
+      !delivered &&
+      (settingsFailed || [ownerTokensError, ownerUserError, memberError].some(lookupFailed))
+    ) {
+      return lookupFailedResponse(escalation_step, owner_id);
+    }
   } else if (escalation_step != null && escalation_step >= 3) {
     // Step 3: Alert to all Viewers
-    const { data: viewers } = await supabaseAdmin
+    const { data: viewers, error: viewersError } = await supabaseAdmin
       .from("family_members")
       .select("user_id")
       .eq("family_id", family_id)
       .eq("role", "viewer")
       .eq("status", "active");
+    if (viewersError) return lookupFailedResponse(escalation_step);
 
     const { data: receiver } = await supabaseAdmin
       .from("users")
@@ -375,30 +412,34 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
     // Viewer SMS follows the same per-receiver opt-in as the owner's. It used to
     // text every viewer with a number on file, whatever the owner had chosen.
     let viewerSmsEnabled = false;
+    let viewerLookupFailed = false;
     if (viewers?.length) {
-      const { data: receiverMember } = await supabaseAdmin
+      const { data: receiverMember, error: memberError } = await supabaseAdmin
         .from("family_members")
         .select("id")
         .eq("user_id", receiver_id)
         .eq("family_id", family_id)
         .maybeSingle();
+      viewerLookupFailed ||= lookupFailed(memberError);
       if (receiverMember) {
-        const { data: settings } = await supabaseAdmin
+        const { data: settings, error: settingsError } = await supabaseAdmin
           .from("receiver_settings")
           .select("sms_escalation_enabled")
           .eq("family_member_id", receiverMember.id)
           .maybeSingle();
+        viewerLookupFailed ||= lookupFailed(settingsError);
         viewerSmsEnabled = settings?.sms_escalation_enabled ?? false;
       }
     }
 
     if (viewers?.length) {
       for (const viewer of viewers) {
-        const { data: viewerTokens } = await supabaseAdmin
+        const { data: viewerTokens, error: viewerTokensError } = await supabaseAdmin
           .from("push_tokens")
           .select("token, platform")
           .eq("user_id", viewer.user_id)
           .eq("is_active", true);
+        viewerLookupFailed ||= lookupFailed(viewerTokensError);
 
         if (viewerTokens?.length) {
           const alertTitle = "Family Alert";
@@ -426,11 +467,12 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
         }
 
         // SMS fallback for viewers with phone numbers
-        const { data: viewerUser } = await supabaseAdmin
+        const { data: viewerUser, error: viewerUserError } = await supabaseAdmin
           .from("users")
           .select("phone")
           .eq("id", viewer.user_id)
           .single();
+        viewerLookupFailed ||= lookupFailed(viewerUserError);
 
         if (viewerSmsEnabled && viewerUser?.phone) {
           const smsBody = buildEscalationSMS(
@@ -458,6 +500,10 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
           status: "sent",
         });
       }
+
+      // Everyone who could be reached has been. Resending repeats their alert,
+      // which is better than one viewer never getting theirs.
+      if (viewerLookupFailed) return lookupFailedResponse(escalation_step);
     }
   }
 

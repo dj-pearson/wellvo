@@ -112,6 +112,8 @@ BEGIN
            AND o.body ?& ARRAY['receiver_id', 'family_id', 'owner_id'], o.body::text;
         ASSERT (SELECT COUNT(*) FROM net.sent) = v_n + i, 'sent once';
     END LOOP;
+    PERFORM pg_temp.answer(id, 200) FROM dispatch_outbox WHERE checkin_request_id = v_req AND status = 'sent';
+    PERFORM sweep_dispatch_outbox();
     UPDATE checkin_requests SET next_escalation_at = NOW() WHERE id = v_req;
     PERFORM escalation_tick();
     ASSERT (SELECT status FROM checkin_requests WHERE id = v_req) = 'missed', 'missed';
@@ -208,6 +210,45 @@ BEGIN
     PERFORM pg_temp.expect('cap reached', v_id, 'failed', 8);
     ASSERT (SELECT COUNT(*) FROM net.sent) = v_n + 7, 'no ninth send';
 END $$;
+
+-- A server down since step 3 fell due, until after the request would be
+-- closed, must not cost the viewers their alert: closing the request as missed
+-- waits until the alert is settled, and a retry never outlives a closed request.
+DO $$
+DECLARE v_id BIGINT := pg_temp.attempt('1 minute', 503); v_req UUID; v_n BIGINT := (SELECT COUNT(*) FROM net.sent);
+BEGIN
+    SELECT checkin_request_id INTO v_req FROM dispatch_outbox WHERE id = v_id;
+    UPDATE checkin_requests SET escalation_step = 3, next_escalation_at = NOW() WHERE id = v_req;
+
+    PERFORM escalation_tick();
+    PERFORM sweep_dispatch_outbox();
+    PERFORM pg_temp.expect('alert still being retried', v_id, 'sent', 2);
+    ASSERT (SELECT COUNT(*) FROM net.sent) = v_n + 1, 'alert resent, and no fourth step';
+
+    PERFORM pg_temp.answer(v_id, 200);
+    PERFORM sweep_dispatch_outbox();
+    PERFORM pg_temp.expect('alert confirmed', v_id, 'delivered', 2);
+    PERFORM escalation_tick();
+    ASSERT (SELECT status FROM checkin_requests WHERE id = v_req) = 'missed', 'missed once the alert is settled';
+
+    -- Bounded: a sweep that has stopped running cannot hold a request open.
+    v_id := pg_temp.attempt('1 minute', 503);
+    SELECT checkin_request_id INTO v_req FROM dispatch_outbox WHERE id = v_id;
+    UPDATE checkin_requests SET escalation_step = 3, next_escalation_at = NOW() WHERE id = v_req;
+    UPDATE dispatch_outbox SET created_at = NOW() - INTERVAL '2 hours' WHERE id = v_id;
+    PERFORM escalation_tick();
+    ASSERT (SELECT status FROM checkin_requests WHERE id = v_req) = 'missed', 'missed after two hours regardless';
+
+    -- Time spent snoozed does not count: the resend was on hold too.
+    v_id := pg_temp.attempt('1 minute', 503);
+    SELECT checkin_request_id INTO v_req FROM dispatch_outbox WHERE id = v_id;
+    UPDATE checkin_requests SET escalation_step = 3, next_escalation_at = NOW(), snoozed_until = NOW() WHERE id = v_req;
+    UPDATE dispatch_outbox SET created_at = NOW() - INTERVAL '3 hours' WHERE id = v_id;
+    PERFORM escalation_tick();
+    PERFORM sweep_dispatch_outbox();
+    PERFORM pg_temp.expect('alert held back by a snooze', v_id, 'sent', 2);
+END $$;
+DELETE FROM dispatch_outbox;
 
 -- One row that cannot be sent does not stop the others.
 DO $$
