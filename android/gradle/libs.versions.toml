@@ -8,7 +8,7 @@ composeBom = "2024.12.01"
 junit = "4.13.2"
 junitExt = "1.2.1"
 espressoCore = "3.6.1"
-hilt = "2.51.1"
+hilt = "2.55"  # older than 2.53 cannot read Kotlin 2.1 metadata
 hiltNavigationCompose = "1.2.0"
 ksp = "2.1.0-1.0.29"
 room = "2.6.1"
@@ -29,7 +29,7 @@ mockk = "1.13.13"
 coroutinesTest = "1.9.0"
 turbine = "1.2.0"
 robolectric = "4.14.1"
-sqlcipher = "4.5.7"
+sqlcipher = "4.10.0"  # sqlcipher-android 4.22.0 needs compileSdk 36; 4.10.0 works with our compileSdk 35
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -76,7 +76,7 @@ mockk-android = { group = "io.mockk", name = "mockk-android", version.ref = "moc
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutinesTest" }
 turbine = { group = "app.cash.turbine", name = "turbine", version.ref = "turbine" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
-sqlcipher = { group = "net.zetetic", name = "android-database-sqlcipher", version.ref = "sqlcipher" }
+sqlcipher = { group = "net.zetetic", name = "sqlcipher-android", version.ref = "sqlcipher" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -22,7 +22,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = android.app.Application::class)
 class OnboardingScreenTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val componentActivityRule = ComponentActivityRule()
+
+    @get:Rule(order = 1)
     val composeTestRule = createComposeRule()
 
     private fun createViewModel(
@@ -48,7 +51,15 @@ class OnboardingScreenTest {
         }
 
         composeTestRule.onNodeWithText("Welcome to Daily OK").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Get Started").assertIsDisplayed()
+
+        // Four pages: "Next" until the last one, where the button starts onboarding.
+        repeat(3) {
+            composeTestRule.onNodeWithText("Next").assertIsDisplayed().performClick()
+            composeTestRule.waitForIdle()
+        }
+        composeTestRule.onNodeWithText("Privacy first").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Get Started").assertIsDisplayed().performClick()
+        verify { viewModel.advance() }
     }
 
     @Test

@@ -58,6 +58,12 @@
 -keep @androidx.room.Dao class * { *; }
 
 # ============================================================
+# SQLCipher (net.zetetic:sqlcipher-android)
+# The native library looks classes, fields and callbacks up by name over JNI.
+# ============================================================
+-keep class net.zetetic.database.** { *; }
+
+# ============================================================
 # Google Sign-In / Credential Manager
 # ============================================================
 -keep class com.google.android.libraries.identity.googleid.** { *; }

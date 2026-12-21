@@ -282,12 +282,14 @@ fun FamilyScreen(
 @Composable
 private fun FamilyHeaderCard(familyName: String, tier: SubscriptionTier) {
     val tierColor = when (tier) {
-        SubscriptionTier.Free -> TierGreen
+        SubscriptionTier.Free,
+        SubscriptionTier.Caregiver -> TierGreen
         SubscriptionTier.Family -> TierBlue
         SubscriptionTier.FamilyPlus -> TierPurple
     }
     val tierLabel = when (tier) {
         SubscriptionTier.Free -> "Free"
+        SubscriptionTier.Caregiver -> "Caregiver"
         SubscriptionTier.Family -> "Family"
         SubscriptionTier.FamilyPlus -> "Family+"
     }

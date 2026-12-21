@@ -19,7 +19,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = android.app.Application::class)
 class ReceiverHomeScreenTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val componentActivityRule = ComponentActivityRule()
+
+    @get:Rule(order = 1)
     val composeTestRule = createComposeRule()
 
     private fun createViewModel(
@@ -44,7 +47,10 @@ class ReceiverHomeScreenTest {
         )
 
         composeTestRule.setContent {
-            ReceiverHomeScreen(viewModel = viewModel)
+            ReceiverHomeScreen(
+                viewModel = viewModel,
+                authViewModel = mockk(relaxed = true)
+            )
         }
 
         composeTestRule.onNodeWithText("I'm OK").assertIsDisplayed()
@@ -61,7 +67,10 @@ class ReceiverHomeScreenTest {
         )
 
         composeTestRule.setContent {
-            ReceiverHomeScreen(viewModel = viewModel)
+            ReceiverHomeScreen(
+                viewModel = viewModel,
+                authViewModel = mockk(relaxed = true)
+            )
         }
 
         composeTestRule.onNodeWithText("You're all set!").assertIsDisplayed()
@@ -80,7 +89,10 @@ class ReceiverHomeScreenTest {
         )
 
         composeTestRule.setContent {
-            ReceiverHomeScreen(viewModel = viewModel)
+            ReceiverHomeScreen(
+                viewModel = viewModel,
+                authViewModel = mockk(relaxed = true)
+            )
         }
 
         composeTestRule.onNodeWithText("You're all set!").assertIsDisplayed()
@@ -96,7 +108,10 @@ class ReceiverHomeScreenTest {
         )
 
         composeTestRule.setContent {
-            ReceiverHomeScreen(viewModel = viewModel)
+            ReceiverHomeScreen(
+                viewModel = viewModel,
+                authViewModel = mockk(relaxed = true)
+            )
         }
 
         composeTestRule.onNodeWithText("You're offline. Check-ins will be saved and synced later.")

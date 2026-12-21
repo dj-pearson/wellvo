@@ -72,8 +72,8 @@ import net.dailyok.android.services.SubscriptionTier
 private val paywallFeatures = listOf(
     net.dailyok.android.ui.components.PaywallFeature(
         icon = Icons.Default.Group,
-        title = "Unlimited family members",
-        description = "Add every parent, sibling, and caregiver — everyone stays in the loop."
+        title = "Room for your circle",
+        description = "Caregiver: 1 Receiver + 3 Viewers. Family: 3 Receivers + 5 Viewers. Family+: 6 Receivers + 10 Viewers."
     ),
     net.dailyok.android.ui.components.PaywallFeature(
         icon = Icons.Default.NotificationsActive,
@@ -87,19 +87,14 @@ private val paywallFeatures = listOf(
     ),
     net.dailyok.android.ui.components.PaywallFeature(
         icon = Icons.Default.CloudDone,
-        title = "Long-term history",
-        description = "Keep a full archive of check-ins for context and peace of mind."
+        title = "Check-in history",
+        description = "Up to 90 days on Caregiver, 1 year on Family, and no plan cap on Family+. Records are deleted after the period you choose in Data Retention."
     ),
     net.dailyok.android.ui.components.PaywallFeature(
         icon = Icons.Default.Shield,
         title = "Privacy-first by design",
-        description = "End-to-end encryption and rigorous data minimization — always."
+        description = "Encrypted in transit (TLS 1.2+) and at rest, row-level access controls, and only the data we need."
     )
-)
-
-private val paywallTestimonial = net.dailyok.android.ui.components.Testimonial(
-    quote = "Daily OK gives me peace of mind every morning. It's the first app I check.",
-    author = "Sarah M., parent of two"
 )
 
 private data class PlanInfo(
@@ -203,13 +198,9 @@ fun SubscriptionScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Premium feature carousel + social proof
+            // Premium feature carousel
             net.dailyok.android.ui.components.PaywallFeatureCarousel(
                 features = paywallFeatures
-            )
-
-            net.dailyok.android.ui.components.TestimonialCard(
-                testimonial = paywallTestimonial
             )
 
             // Monthly/Yearly toggle
