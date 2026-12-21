@@ -11,5 +11,9 @@ runbook is self-contained; this index just tracks what exists and its cadence.
 
 ## On-demand / emergency
 
-_None documented yet. Add new runbooks under `docs/` and link them here with
-their trigger and cadence._
+| Runbook | Trigger |
+| --- | --- |
+| [Database migrations and backups](supabase-migrations.md) | First run of the migration workflow (baseline and handover), a failed migration, or a restore |
+
+Add new runbooks under `docs/` and link them here with their trigger and
+cadence.

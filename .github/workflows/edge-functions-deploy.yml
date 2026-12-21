@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'edge-functions/**'
+      - 'scripts/deploy-edge-functions.sh'
       - '.github/workflows/edge-functions-deploy.yml'
   workflow_dispatch:
 
@@ -64,7 +65,9 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Run Trivy vulnerability scan
-        uses: aquasecurity/trivy-action@0.28.0
+        # Pinned to a commit: tags in that repo have been deleted and moved.
+        # Check a new one with: git ls-remote --tags https://github.com/aquasecurity/trivy-action
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
           format: 'table'
@@ -85,8 +88,12 @@ jobs:
       - name: Fail on HIGH/CRITICAL vulnerabilities
         if: steps.trivy.outcome == 'failure'
         run: |
-          echo "❌ HIGH or CRITICAL vulnerabilities found in Docker image!"
-          cat trivy-results.txt
+          if [ -s trivy-results.txt ]; then
+            cat trivy-results.txt
+            echo "::error::HIGH or CRITICAL vulnerabilities in the image; it was not pushed"
+          else
+            echo "::error::Trivy did not produce a report, so the image was not scanned; it was not pushed"
+          fi
           exit 1
 
       - name: Push Docker image
@@ -102,7 +109,12 @@ jobs:
   deploy:
     needs: build-and-push
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
       - name: Load secrets from Infisical
         uses: Infisical/secrets-action@v1.0.7
         with:
@@ -113,42 +125,33 @@ jobs:
           project-slug: "dailyok"
           export-type: "env"
 
+      # COOLIFY_WEBHOOK_URL, COOLIFY_API_TOKEN and EDGE_FUNCTIONS_HEALTH_URL
+      # come from the Infisical step.
       - name: Trigger Coolify deployment via webhook
-        run: |
-          curl -X POST "${{ env.COOLIFY_WEBHOOK_URL }}" \
-            -H "Authorization: Bearer ${{ env.COOLIFY_API_TOKEN }}" \
-            -H "Content-Type: application/json" \
-            -d '{"image": "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"}'
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+        run: scripts/deploy-edge-functions.sh trigger
 
       - name: Verify deployment health
-        run: |
-          sleep 15
-          for i in {1..5}; do
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${{ env.EDGE_FUNCTIONS_HEALTH_URL }}/health" || echo "000")
-            if [ "$STATUS" = "200" ]; then
-              echo "✅ Edge functions healthy"
-              exit 0
-            fi
-            echo "Waiting for deployment... (attempt $i)"
-            sleep 10
-          done
-          echo "⚠️ Health check timed out — deployment may still be starting"
+        run: scripts/deploy-edge-functions.sh verify
 
   notify-failure:
     needs: [build-and-push, deploy]
     runs-on: ubuntu-latest
     if: failure()
     permissions:
+      contents: read
       issues: write
     steps:
-      - name: Create failure issue
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Report failure
         uses: actions/github-script@v7
         with:
           script: |
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: `CI Failure: Edge Functions Deploy — ${context.sha.substring(0, 7)}`,
-              body: `## Deploy Failure\n\n- **Workflow:** Edge Functions Deploy\n- **Branch:** ${context.ref}\n- **Commit:** ${context.sha}\n- **Run:** [View logs](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})\n\nPlease investigate and fix.`,
-              labels: ['ci-failure']
+            const report = require('./.github/scripts/report-ci-failure.cjs');
+            await report({
+              github, context, core,
+              name: 'Edge Functions Deploy',
             });
