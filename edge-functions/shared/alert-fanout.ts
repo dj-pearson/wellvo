@@ -53,6 +53,17 @@ export interface FanOutResult {
   rows: AlertLogRow[];
   /** People at least one channel accepted the alert for. */
   reached: number;
+  /**
+   * Something that might work next time did not work now, as opposed to there
+   * being nothing to try (no push token, no phone number).
+   */
+  retryable: boolean;
+}
+
+/** Why a channel did not work. */
+export interface ChannelFailure {
+  reason: string;
+  retryable: boolean;
 }
 
 /** One provider that never answers must not hold up everyone else's alert. */
@@ -103,14 +114,14 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 }
 
 /** Each channel returns null when it worked, else why it did not. */
-async function tryPush(r: AlertRecipient, deps: AlertDeps, ms: number): Promise<string | null> {
+async function tryPush(r: AlertRecipient, deps: AlertDeps, ms: number): Promise<ChannelFailure | null> {
   let tokens: PushToken[];
   try {
     tokens = await withTimeout(deps.getPushTokens(r.userId), ms);
   } catch (error) {
-    return `push token lookup failed: ${errorText(error)}`;
+    return { reason: `push token lookup failed: ${errorText(error)}`, retryable: true };
   }
-  if (tokens.length === 0) return "no active push tokens";
+  if (tokens.length === 0) return { reason: "no active push tokens", retryable: false };
 
   // Per token: apns.ts throws on a network or signing error, and one bad device
   // must not abandon the others.
@@ -129,17 +140,22 @@ async function tryPush(r: AlertRecipient, deps: AlertDeps, ms: number): Promise<
   }
   if (results.some((x) => x.success)) return null;
   const reasons = [...new Set(results.map((x) => x.reason || "unknown error"))];
-  return `push failed on ${results.length} device(s): ${reasons.join(", ")}`;
+  return {
+    reason: `push failed on ${results.length} device(s): ${reasons.join(", ")}`,
+    retryable: !results.every(isDeadToken),
+  };
 }
 
-async function trySMS(r: AlertRecipient, deps: AlertDeps, ms: number): Promise<string | null> {
+async function trySMS(r: AlertRecipient, deps: AlertDeps, ms: number): Promise<ChannelFailure | null> {
   try {
     const phone = await withTimeout(deps.getPhone(r.userId), ms);
-    if (!phone) return "SMS: no phone number on file";
+    if (!phone) return { reason: "SMS: no phone number on file", retryable: false };
     const result = await withTimeout(deps.sendSMS(phone, r), ms);
-    return result.success ? null : `SMS failed: ${result.reason || "unknown error"}`;
+    return result.success
+      ? null
+      : { reason: `SMS failed: ${result.reason || "unknown error"}`, retryable: true };
   } catch (error) {
-    return `SMS failed: ${errorText(error)}`;
+    return { reason: `SMS failed: ${errorText(error)}`, retryable: true };
   }
 }
 
@@ -149,10 +165,10 @@ async function trySMS(r: AlertRecipient, deps: AlertDeps, ms: number): Promise<s
  */
 export function buildAlertLogRow(
   recipient: AlertRecipient,
-  channels: (string | null)[],
+  channels: (ChannelFailure | null)[],
   checkinRequestId: string | null,
 ): AlertLogRow {
-  const failures = channels.filter((c): c is string => c !== null);
+  const failures = channels.filter((c): c is ChannelFailure => c !== null).map((c) => c.reason);
   const delivered = failures.length < channels.length;
   return {
     user_id: recipient.userId,
@@ -172,14 +188,16 @@ export async function fanOutAlert(
   options: AlertOptions,
 ): Promise<FanOutResult> {
   const ms = options.timeoutMs ?? SEND_TIMEOUT_MS;
+  let retryable = false;
   const rows = await Promise.all(recipients.map(async (r) => {
     const channels = await Promise.all([
       tryPush(r, deps, ms),
       ...(options.sms ? [trySMS(r, deps, ms)] : []),
     ]);
+    if (channels.some((c) => c?.retryable)) retryable = true;
     const row = buildAlertLogRow(r, channels, options.checkinRequestId ?? null);
     await deps.writeLog(row).catch(() => {});
     return row;
   }));
-  return { rows, reached: rows.filter((r) => r.status === "sent").length };
+  return { rows, reached: rows.filter((r) => r.status === "sent").length, retryable };
 }

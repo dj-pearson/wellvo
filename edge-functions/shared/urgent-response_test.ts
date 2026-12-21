@@ -6,6 +6,7 @@ import {
   planUrgentAlert,
   runExclusive,
   urgentAlertType,
+  urgentOutcome,
 } from "./urgent-response.ts";
 import type { PriorAlert } from "./urgent-response.ts";
 
@@ -119,4 +120,21 @@ Deno.test("runExclusive does not make different keys wait", async () => {
   assertEquals(events, ["y"]);
   release();
   await blocked;
+});
+
+Deno.test("runExclusive stops waiting for an attempt that never finishes", async () => {
+  let release = () => {};
+  const stuck = runExclusive("z", () => new Promise<void>((r) => (release = r)));
+  assertEquals(await runExclusive("z", () => Promise.resolve("sent"), 10), "sent");
+  release();
+  await stuck;
+});
+
+Deno.test("the receiver is only told it worked when someone was reached", () => {
+  const facts = { reached: 0, retryable: false, recipientsUnknown: false };
+  assertEquals(urgentOutcome({ ...facts, reached: 1, retryable: true }), "reached");
+  assertEquals(urgentOutcome({ ...facts, retryable: true }), "retry");
+  assertEquals(urgentOutcome(facts), "nobody");
+  // A viewer has it, but the owner could not even be looked up.
+  assertEquals(urgentOutcome({ ...facts, reached: 1, recipientsUnknown: true }), "retry");
 });

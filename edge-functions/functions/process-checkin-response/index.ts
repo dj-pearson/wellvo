@@ -13,8 +13,9 @@ import {
   runExclusive,
   URGENT_DEDUP_WINDOW_MS,
   urgentAlertType,
+  urgentOutcome,
 } from "../../shared/urgent-response.ts";
-import type { PriorAlert, UrgentAlertType } from "../../shared/urgent-response.ts";
+import type { PriorAlert, UrgentAlertType, UrgentOutcome } from "../../shared/urgent-response.ts";
 import { selectAlertRecipients } from "../../shared/alert-fanout.ts";
 import { deliverAlert } from "../../shared/alert-delivery.ts";
 import { logError } from "../../shared/logger.ts";
@@ -540,12 +541,27 @@ async function handleUrgentResponse(u: UrgentResponse): Promise<Response> {
     if (recorded.created) await updateBattery(receiverId, body.battery_level);
   }
 
-  if (plan.action !== "skip") {
-    await sendUrgentAlert(u, checkIn, plan.prior?.id ?? null, path);
-  }
+  const outcome = plan.action === "skip"
+    ? "reached"
+    : await sendUrgentAlert(u, checkIn, plan.prior?.id ?? null, path);
 
+  if (outcome === "retry") {
+    return new Response(
+      JSON.stringify({ error: "Your family could not be alerted", alerted: false }),
+      { status: 503, headers: { "Content-Type": "application/json" } }
+    );
+  }
   if (!checkIn) return recordFailedResponse();
-  return markRequestsAndRespond(receiverId, familyId, checkIn, u.isBackfill);
+  return markRequestsAndRespond(receiverId, familyId, checkIn, u.isBackfill, outcome === "reached");
+}
+
+/**
+ * One immediate second try for a read that decides who is told: a single failed
+ * query must not drop the owner or the texts from a request for help.
+ */
+async function readTwice<T extends { error: unknown }>(read: () => PromiseLike<T>): Promise<T> {
+  const first = await read();
+  return first.error ? await read() : first;
 }
 
 async function sendUrgentAlert(
@@ -553,22 +569,26 @@ async function sendUrgentAlert(
   checkIn: Record<string, unknown> | null,
   existingAlertId: string | null,
   path: string,
-): Promise<void> {
+): Promise<UrgentOutcome> {
   const { receiverId, familyId, alertType, body } = u;
   const [family, viewers, receiver, settings] = await Promise.all([
-    supabaseAdmin.from("families").select("owner_id").eq("id", familyId).maybeSingle(),
-    supabaseAdmin
-      .from("family_members")
-      .select("user_id")
-      .eq("family_id", familyId)
-      .eq("role", "viewer")
-      .eq("status", "active"),
+    readTwice(() => supabaseAdmin.from("families").select("owner_id").eq("id", familyId).maybeSingle()),
+    readTwice(() =>
+      supabaseAdmin
+        .from("family_members")
+        .select("user_id")
+        .eq("family_id", familyId)
+        .eq("role", "viewer")
+        .eq("status", "active")
+    ),
     supabaseAdmin.from("users").select("display_name").eq("id", receiverId).maybeSingle(),
-    supabaseAdmin
-      .from("receiver_settings")
-      .select("sms_escalation_enabled")
-      .eq("family_member_id", u.membershipId)
-      .maybeSingle(),
+    readTwice(() =>
+      supabaseAdmin
+        .from("receiver_settings")
+        .select("sms_escalation_enabled")
+        .eq("family_member_id", u.membershipId)
+        .maybeSingle()
+    ),
   ]);
   for (const lookup of [family, viewers, receiver, settings]) {
     if (lookup.error) {
@@ -642,7 +662,7 @@ async function sendUrgentAlert(
 
   // No checkin_request_id on the log rows: retry_undelivered_notifications
   // re-sends rows that carry one as a check-in prompt.
-  const { reached } = await deliverAlert({
+  const { reached, retryable } = await deliverAlert({
     recipients: selectAlertRecipients(
       family.data?.owner_id,
       (viewers.data ?? []).map((v: { user_id: string }) => v.user_id),
@@ -653,13 +673,20 @@ async function sendUrgentAlert(
     path,
   });
 
+  const outcome = urgentOutcome({
+    reached,
+    retryable: retryable || !!settings.error,
+    recipientsUnknown: !!family.error || !!viewers.error,
+  });
+
   if (alertId) {
     const { error } = await supabaseAdmin
       .from("alerts")
-      .update({ data: { ...alertData, reached: reached > 0 } })
+      .update({ data: { ...alertData, reached: outcome === "reached" } })
       .eq("id", alertId);
     if (error) logError("Could not store urgent alert outcome", error.message, { path, userId: receiverId });
   }
+  return outcome;
 }
 
 /**
@@ -699,7 +726,10 @@ async function recordCheckin(
   winnerQuery = insertData.slot_key != null
     ? winnerQuery.eq("slot_key", insertData.slot_key as string)
     : winnerQuery.is("slot_key", null);
-  const { data: winner } = await winnerQuery.limit(1).maybeSingle();
+  // Since 00055 an urgent row can share the day and slot; the routine one is
+  // what an "I'm OK" collided with.
+  const { data: rows } = await winnerQuery.limit(50);
+  const winner = pickDuplicateOfRoutine((rows ?? []) as Record<string, unknown>[]);
   return { row: winner, created: false, conflict: true };
 }
 
@@ -729,12 +759,16 @@ async function markRequestsAndRespond(
   familyId: string,
   checkIn: Record<string, unknown>,
   isBackfill = false,
+  /** Urgent responses only: whether anyone in the family was told. */
+  alerted?: boolean,
 ): Promise<Response> {
   // A backfill answers a day that is already over, so it resolves nothing that
   // is live right now. Clearing today's pending request or ending today's
   // escalation on the strength of a three-day-old tap is precisely the false
   // "they're fine" this whole change exists to remove (US-IOS147).
-  if (!isBackfill) {
+  // Nor does a request for help that nobody received: escalation is then the
+  // only thing still trying to reach someone.
+  if (!isBackfill && alerted !== false) {
     // Mark all pending requests for this receiver+family as checked_in
     await supabaseAdmin
       .from("checkin_requests")
@@ -752,10 +786,15 @@ async function markRequestsAndRespond(
     await endEscalationLiveActivities(familyId, receiverId);
   }
 
-  // `backfilled` is a new response field. Swift's Decodable and the Android
+  // `backfilled` and `alerted` are additive response fields. Swift's Decodable and the Android
   // adapters both ignore unknown keys, so shipped clients are unaffected.
   return new Response(
-    JSON.stringify({ success: true, checkin: checkIn, backfilled: isBackfill }),
+    JSON.stringify({
+      success: true,
+      checkin: checkIn,
+      backfilled: isBackfill,
+      ...(alerted === undefined ? {} : { alerted }),
+    }),
     { headers: { "Content-Type": "application/json" } }
   );
 }

@@ -85,6 +85,32 @@ export function planUrgentAlert(
 }
 
 /**
+ * What the receiver's app is told, and whether the escalation stands down.
+ *
+ * reached: someone in the family has it.
+ * retry:   nobody has it, or the owner may not, and another attempt could
+ *          succeed. Answered with a 503: installed apps retry on that, and then
+ *          tell the receiver it was not sent and to call.
+ * nobody:  there was no channel to try. Retrying cannot help, so the check-in is
+ *          accepted as before, with `alerted: false`.
+ *
+ * In the last two the pending request stays open, so escalation goes on.
+ */
+export type UrgentOutcome = "reached" | "retry" | "nobody";
+
+export function urgentOutcome(facts: {
+  reached: number;
+  /** A send or lookup failed in a way that may not repeat. */
+  retryable: boolean;
+  /** The owner or the viewers could not be read, so someone may be missing. */
+  recipientsUnknown: boolean;
+}): UrgentOutcome {
+  if (facts.recipientsUnknown) return "retry";
+  if (facts.reached > 0) return "reached";
+  return facts.retryable ? "retry" : "nobody";
+}
+
+/**
  * Title and message for an urgent alert. `sentOn` is set for a request that was
  * delivered late, so it says when it was made instead of implying it just was.
  */
@@ -113,20 +139,42 @@ export function buildUrgentSMS(message: string): string {
 
 const running = new Map<string, Promise<unknown>>();
 
+/** Longer than a normal attempt takes, with every provider timing out. */
+export const EXCLUSIVE_WAIT_MS = 25_000;
+
 /**
  * Run `fn` after any earlier call with the same key has settled. A client retry
  * can arrive while the first attempt is still sending; waiting lets it see
  * whether that attempt reached anyone. In-memory, like the rate limiter: fine
  * for the single-container deploy, and with more containers the cost of an
  * overlap is a duplicate alert.
+ *
+ * The wait is bounded: an attempt stuck on a dead connection must not hold back
+ * every later request for help from the same person.
  */
-export async function runExclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const previous = running.get(key) ?? Promise.resolve();
-  const current = previous.then(fn, fn);
+export async function runExclusive<T>(
+  key: string,
+  fn: () => Promise<T>,
+  maxWaitMs = EXCLUSIVE_WAIT_MS,
+): Promise<T> {
+  const previous = running.get(key);
+  const current = previous ? settledOrAfter(previous, maxWaitMs).then(fn) : fn();
   running.set(key, current);
   try {
     return await current;
   } finally {
     if (running.get(key) === current) running.delete(key);
   }
+}
+
+/** Resolves once `work` has settled either way, or after `ms`. */
+function settledOrAfter(work: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    work.then(done, done);
+  });
 }

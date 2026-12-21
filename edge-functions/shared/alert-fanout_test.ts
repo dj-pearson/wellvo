@@ -137,3 +137,26 @@ Deno.test("a log write that fails does not change who was reached", async () => 
   const { deps } = harness({ writeLog: () => Promise.reject(new Error("db down")) });
   assertEquals((await fanOutAlert([OWNER], deps, { sms: false })).reached, 1);
 });
+
+Deno.test("a failed attempt is retryable; having nothing to try is not", async () => {
+  const retryable = async (overrides: Partial<AlertDeps>, sms = false) =>
+    (await fanOutAlert([OWNER], harness(overrides).deps, { sms, timeoutMs: 10 })).retryable;
+  const noTokens = { getPushTokens: () => Promise.resolve([]) };
+
+  assertEquals(await retryable({}), false);
+  assertEquals(await retryable(noTokens), false);
+  assertEquals(await retryable({ ...noTokens, getPhone: () => Promise.resolve(null) }, true), false);
+  assertEquals(
+    await retryable({ sendPush: () => Promise.resolve({ success: false, statusCode: 410 }) }),
+    false,
+  );
+
+  assertEquals(await retryable({ getPushTokens: () => Promise.reject(new Error("db down")) }), true);
+  assertEquals(
+    await retryable({ sendPush: () => Promise.resolve({ success: false, statusCode: 503 }) }),
+    true,
+  );
+  assertEquals(await retryable({ sendPush: () => new Promise(() => {}) }), true);
+  assertEquals(await retryable({ ...noTokens, sendSMS: () => Promise.resolve({ success: false }) }, true), true);
+  assertEquals(await retryable({ ...noTokens, getPhone: () => Promise.reject(new Error("db down")) }, true), true);
+});
