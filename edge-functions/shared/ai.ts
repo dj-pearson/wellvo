@@ -119,22 +119,27 @@ function resolveModel(size: AiModelSize, provider: Provider): string {
 }
 
 /** Used when DEFAULT_AI_MODEL / LIGHTWEIGHT_AI_MODEL are unset. */
-export const ANTHROPIC_DEFAULT_MODEL = "claude-sonnet-5-5";
+export const ANTHROPIC_DEFAULT_MODEL = "claude-sonnet-5-6";
 export const ANTHROPIC_LIGHTWEIGHT_MODEL = "claude-haiku-5-5";
+
+/** Added to max_tokens on models whose thinking cannot be turned off. */
+export const THINKING_HEADROOM_TOKENS = 4000;
 
 /**
  * What a given Claude model accepts. Claude 4.6 and older take temperature,
  * an assistant prefill and a forced tool_choice, and run without thinking
  * unless asked. The current generation does not:
  *   - temperature (non-default) and prefill return a 400;
- *   - Sonnet 5.5, Opus 5.5 and Fable/Mythos 5.1+ return a 400 on a forced
- *     tool_choice ("any" / "tool"), so it is sent as "auto" plus an
+ *   - Sonnet 5.5/5.6, Opus 5.5/5.6 and Fable/Mythos 5.1+ return a 400 on a
+ *     forced tool_choice ("any" / "tool"), so it is sent as "auto" plus an
  *     instruction naming the tool;
  *   - thinking is on by default and counts against max_tokens, which would
  *     truncate the small budgets the callers use (500-8000). It is switched
- *     off where the model allows it (Sonnet 5.5: "between_tools"; the others:
- *     "disabled") and kept cheap with effort "low" where it cannot be.
- * Unknown model ids are treated as current, which only drops parameters.
+ *     off where the model allows it (Sonnet 5.5: "between_tools"; Haiku 5.5,
+ *     Sonnet 5, Opus 5, Opus 4.7/4.8: "disabled") and kept cheap with effort
+ *     "low" where it cannot be (Sonnet 5.6, Opus 5.6, Fable).
+ * Unknown model ids get the most conservative current shape: no sampling
+ * parameters, no prefill, no forced tool_choice, effort "low".
  */
 export interface AnthropicModelProfile {
   legacy: boolean;
@@ -153,15 +158,21 @@ export function anthropicProfile(model: string): AnthropicModelProfile {
   if (/^claude-sonnet-5-5/.test(m)) {
     return { legacy: false, forcedToolChoice: false, thinking: { type: "between_tools" }, refusalFallback: true };
   }
-  if (/^claude-opus-5-5/.test(m)) {
+  // Sonnet 5.6 and Opus 5.6 cannot turn thinking off at all ("disabled" and
+  // "between_tools" both 400), and reject a forced tool_choice.
+  if (/^claude-(opus|sonnet)-5-[56]/.test(m)) {
     return { legacy: false, forcedToolChoice: false, effort: "low", refusalFallback: true };
   }
   if (/^claude-(fable|mythos)-/.test(m)) {
     const forced = /^claude-(fable|mythos)-5$/.test(m);
     return { legacy: false, forcedToolChoice: forced, effort: "low", refusalFallback: /-5-[12]/.test(m) };
   }
-  // Haiku 5.5, Sonnet 5, Opus 5, Opus 4.7 / 4.8 and anything newer we do not know.
-  return { legacy: false, forcedToolChoice: true, thinking: { type: "disabled" }, refusalFallback: false };
+  // Haiku 5.5, Sonnet 5, Opus 5, Opus 4.7 / 4.8: thinking can be switched off.
+  if (/^claude-(haiku-5-5|sonnet-5|opus-5|opus-4-[78])(-\d{8})?$/.test(m)) {
+    return { legacy: false, forcedToolChoice: true, thinking: { type: "disabled" }, refusalFallback: false };
+  }
+  // A model id we do not know yet: send only what every current model takes.
+  return { legacy: false, forcedToolChoice: false, effort: "low", refusalFallback: false };
 }
 
 function resolveTemperature(opt?: number): number {
@@ -253,9 +264,13 @@ export function buildAnthropicRequest(
     messages.push({ role: "assistant", content: opts.prefill });
   }
 
+  // Where thinking cannot be switched off it shares max_tokens with the
+  // answer, so give it room above what the caller sized for the output.
+  const thinkingOn = !profile.legacy && !profile.thinking;
+  const wanted = opts.maxTokens ?? 4096;
   const body: Record<string, unknown> = {
     model,
-    max_tokens: opts.maxTokens ?? 4096,
+    max_tokens: thinkingOn ? wanted + THINKING_HEADROOM_TOKENS : wanted,
     messages,
   };
   if (profile.legacy) body.temperature = resolveTemperature(opts.temperature);
