@@ -4,6 +4,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -12,6 +14,7 @@ import net.dailyok.android.ui.screens.onboarding.OnboardingScreen
 import net.dailyok.android.viewmodels.OnboardingStep
 import net.dailyok.android.viewmodels.OnboardingUiState
 import net.dailyok.android.viewmodels.OnboardingViewModel
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +63,31 @@ class OnboardingScreenTest {
         composeTestRule.onNodeWithText("Privacy first").assertIsDisplayed()
         composeTestRule.onNodeWithText("Get Started").assertIsDisplayed().performClick()
         verify { viewModel.advance() }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h480dp-xhdpi", fontScale = 2f)
+    fun `welcome text can be read in full on a small phone with large text`() {
+        val viewModel = createViewModel(
+            OnboardingUiState(currentStep = OnboardingStep.Welcome)
+        )
+
+        composeTestRule.setContent {
+            OnboardingScreen(viewModel = viewModel)
+        }
+
+        // boundsInRoot is clipped to what is drawn; positionInRoot + size is not.
+        val title = composeTestRule.onNodeWithText("Welcome to Daily OK")
+        with(title.fetchSemanticsNode()) {
+            assertEquals("title starts on screen", positionInRoot.y, boundsInRoot.top, 1f)
+        }
+        val body = composeTestRule.onNodeWithText("Daily OK helps families", substring = true)
+        repeat(4) { title.performTouchInput { swipeUp(startY = bottom, endY = bottom - 600f) } }
+        composeTestRule.waitForIdle()
+        with(body.fetchSemanticsNode()) {
+            assertEquals("body end is reachable", positionInRoot.y + size.height, boundsInRoot.bottom, 1f)
+        }
+        composeTestRule.onNodeWithText("Next").assertIsDisplayed()
     }
 
     @Test
