@@ -5,11 +5,32 @@ on:
     branches: [main]
     paths:
       - 'supabase/migrations/**'
+      - 'scripts/run-migrations.sh'
+      - 'scripts/encrypted-db-backup.sh'
       - '.github/workflows/supabase-migrations.yml'
   workflow_dispatch:
+    inputs:
+      plan_only:
+        description: 'Only list what would run. Changes nothing.'
+        type: boolean
+        default: true
+      baseline:
+        description: 'First run only: exact name of the last migration file already applied (see docs/runbooks/supabase-migrations.md)'
+        type: string
+        default: ''
+
+# GitHub keeps one waiting run per group and cancels the one it replaces. Plans
+# get their own group so that asking for one cannot cancel a waiting migration.
+concurrency:
+  group: supabase-migrations-production${{ inputs.plan_only && '-plan' || '' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   migrate:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -26,7 +47,7 @@ jobs:
           project-slug: "dailyok"
           export-type: "env"
 
-      - name: Install PostgreSQL client
+      - name: Install PostgreSQL client and age
         # Use the PostgreSQL APT repo so pg_dump matches the server major
         # version. Mismatched clients (runner default is commonly older) fail
         # pg_dump with "aborting because of server version mismatch".
@@ -37,14 +58,18 @@ jobs:
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update
-          sudo apt-get install -y postgresql-client-16
+          sudo apt-get install -y postgresql-client-16 age
+
+      - name: Require the backup encryption key
+        # Before anything touches the database: no key, no backup, no migration.
+        run: scripts/encrypted-db-backup.sh --check
 
       - name: Normalize and validate DB URL
         # Runs first so every later step gets a clean, validated DATABASE_URL
-        # via GITHUB_ENV. We also print the scheme + host (with password
-        # redacted) so a bad Infisical secret is obvious in the logs — the
-        # previous failure mode was pg_dump silently falling back to a local
-        # Unix socket when the URL was empty or missing the scheme.
+        # via GITHUB_ENV. An empty or scheme-less URL makes pg_dump fall back to
+        # a local Unix socket. No part of the value is printed, and the cleaned
+        # form is masked: the logs are public, and Infisical's mask only covers
+        # the value exactly as stored.
         run: |
           set -eo pipefail
           RAW="${SUPABASE_DB_URL:-${DATABASE_URL:-}}"
@@ -63,57 +88,60 @@ jobs:
           case "$CLEANED" in
             postgres://*|postgresql://*) ;;
             *)
-              echo "::error::DB URL is set but does not start with postgres:// or postgresql://. pg_dump falls back to a local Unix socket when the URL lacks a scheme — this was the root cause of the 'socket ... No such file' error. Update the Infisical secret to a full connection string, e.g. postgresql://user:pass@host:5432/dbname"
-              # Scrub before echoing in case the value contains a password.
-              echo "::error::Scheme-less value first 8 chars: $(printf '%s' "$CLEANED" | cut -c1-8)..."
+              echo "::error::SUPABASE_DB_URL is not a Postgres connection string: it must start with postgres:// or postgresql://. An https:// Supabase project URL does not work here. Fix the secret in Infisical (project dailyok, environment prod)."
               exit 1
               ;;
           esac
 
-          # Redact password for the log line but show scheme + host so the
-          # operator can verify the secret points at the right server.
-          REDACTED="$(printf '%s' "$CLEANED" | sed -E 's#(://[^:/@]+):[^@]*@#\1:***@#')"
-          echo "Using DB URL: $REDACTED"
+          mask() { [ -z "$1" ] || printf '::add-mask::%s\n' "${1//%/%25}"; }
+          mask "$CLEANED"
+          USERINFO="${CLEANED#*://}"
+          case "$USERINFO" in
+            *@*) USERINFO="${USERINFO%@*}"; case "$USERINFO" in *:*) mask "${USERINFO#*:}" ;; esac ;;
+          esac
+          # psql and pg_dump name the host and its address when they cannot connect.
+          HOST="${CLEANED#*://}"; HOST="${HOST##*@}"; HOST="${HOST%%[/?]*}"
+          case "$HOST" in
+            \[*) HOST="${HOST#\[}"; HOST="${HOST%%]*}" ;;
+            *) HOST="${HOST%%:*}" ;;
+          esac
+          mask "$HOST"
+          if [ -n "$HOST" ]; then
+            { getent ahosts "$HOST" || true; } | awk '{ print $1 }' | sort -u | while read -r ip; do mask "$ip"; done
+          fi
 
           # Expose the cleaned value to every subsequent step.
           echo "DB_URL=$CLEANED" >> "$GITHUB_ENV"
 
-      - name: Backup database before migration
+      - name: Plan
+        # Read-only. Fails here, before the backup, when the ledger is missing
+        # on a database that already has the schema.
+        id: plan
         env:
-          DB_URL: ${{ env.DB_URL }}
-        run: |
-          set -eo pipefail
-          echo "Creating pre-migration backup..."
-          pg_dump "$DB_URL" --no-owner --no-acl --compress=9 \
-            -f "backup-pre-migration-$(date +%Y%m%d-%H%M%S).sql.gz"
-          echo "Backup complete: $(ls -lh backup-pre-migration-*.sql.gz)"
+          BASELINE: ${{ inputs.baseline }}
+        run: scripts/run-migrations.sh plan ${BASELINE:+--baseline "$BASELINE"}
 
-      - name: Upload backup artifact
+      - name: Encrypted backup before migration
+        if: steps.plan.outputs.work == 'true' && !inputs.plan_only
+        run: scripts/encrypted-db-backup.sh "backup-pre-migration-$(date -u +%Y%m%d-%H%M%S).dump.age"
+
+      - name: Upload encrypted backup
+        if: steps.plan.outputs.work == 'true' && !inputs.plan_only
         uses: actions/upload-artifact@v4
         with:
-          name: db-backup-${{ github.run_id }}
-          path: backup-pre-migration-*.sql.gz
+          name: db-backup-encrypted-${{ github.run_id }}
+          # .age only. Artifacts of this public repo can be downloaded by anyone.
+          path: backup-pre-migration-*.dump.age
+          if-no-files-found: error
           retention-days: 30
 
-      - name: Run migrations in transactions
+      - name: Apply pending migrations
+        if: steps.plan.outputs.work == 'true' && !inputs.plan_only
         env:
-          DB_URL: ${{ env.DB_URL }}
-        run: |
-          set -euo pipefail
-          for migration in $(ls supabase/migrations/*.sql | sort); do
-            echo "Running migration: $migration"
-            # Wrap each migration in a transaction
-            psql "$DB_URL" -v ON_ERROR_STOP=1 <<EOSQL
-          BEGIN;
-          \i $migration
-          COMMIT;
-          EOSQL
-            echo "✅ $migration completed"
-          done
+          BASELINE: ${{ inputs.baseline }}
+        run: scripts/run-migrations.sh apply ${BASELINE:+--baseline "$BASELINE"}
 
       - name: Verify migration integrity
-        env:
-          DB_URL: ${{ env.DB_URL }}
         run: |
           set -euo pipefail
           echo "=== Tables ==="
@@ -142,16 +170,19 @@ jobs:
     runs-on: ubuntu-latest
     if: failure()
     permissions:
+      contents: read
       issues: write
     steps:
-      - name: Create failure issue
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Report failure
         uses: actions/github-script@v7
         with:
           script: |
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: `CI Failure: Supabase Migrations — ${context.sha.substring(0, 7)}`,
-              body: `## Migration Failure\n\n- **Workflow:** Supabase Migrations\n- **Branch:** ${context.ref}\n- **Commit:** ${context.sha}\n- **Run:** [View logs](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})\n\n⚠️ A pre-migration backup artifact should be available in the workflow run. Check if the migration needs to be rolled back.`,
-              labels: ['ci-failure']
+            const report = require('./.github/scripts/report-ci-failure.cjs');
+            await report({
+              github, context, core,
+              name: 'Supabase Migrations',
+              note: 'Each migration is all or nothing, so files after the last applied one did not run. See docs/runbooks/supabase-migrations.md.',
             });
