@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "../../shared/supabase.ts";
 import { sendPushNotification, buildCheckinPayload } from "../../shared/apns.ts";
 import { sendFCMNotification, buildFCMCheckinPayload } from "../../shared/fcm.ts";
+import { logError } from "../../shared/logger.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 
 interface SendCheckinRequest {
@@ -23,7 +24,20 @@ export async function handleSendCheckinNotification(req: Request, _auth: AuthRes
     .eq("user_id", receiver_id)
     .eq("is_active", true);
 
-  if (tokenError || !tokens?.length) {
+  // A failed lookup is not "no devices". The dispatch outbox (migration 00056)
+  // resends on a 5xx and gives up on a 404, so the two must not look alike.
+  if (tokenError) {
+    logError("Push token lookup failed", tokenError.message, {
+      path: "/send-checkin-notification",
+      userId: receiver_id,
+    });
+    return new Response(
+      JSON.stringify({ error: "Could not look up push tokens" }),
+      { status: 503, headers: { "Content-Type": "application/json" } }
+    );
+  }
+
+  if (!tokens?.length) {
     return new Response(
       JSON.stringify({ error: "No active push tokens for receiver" }),
       { status: 404, headers: { "Content-Type": "application/json" } }

@@ -790,6 +790,7 @@ SELECT * FROM cron.job;
 -- You should see jobs for:
 -- - Check-in dispatching (per-receiver scheduled times)
 -- - Escalation tick (every minute)
+-- - Dispatch outbox sweep: resends unconfirmed prompts and escalations (every minute)
 -- - Grace period enforcement (daily at 1 AM UTC)
 -- - Data retention cleanup (daily at 3 AM UTC)
 -- - Pattern drift detection (daily at 11 PM UTC)
