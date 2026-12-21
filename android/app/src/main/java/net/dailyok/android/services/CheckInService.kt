@@ -216,7 +216,7 @@ class CheckInService @Inject constructor(
                 }
                 .decodeSingleOrNull()
         } catch (e: Exception) {
-            null
+            return null
         }
     }
 

@@ -98,7 +98,7 @@ class ReceiverViewModelTest {
     }
 
     @Test
-    fun `parseTime correctly parses HH:mm format`() {
+    fun `parseTime correctly parses HH_mm format`() {
         assertEquals(LocalTime.of(9, 0), parseTimeHelper("09:00"))
         assertEquals(LocalTime.of(14, 30), parseTimeHelper("14:30"))
         assertEquals(LocalTime.of(0, 0), parseTimeHelper("00:00"))

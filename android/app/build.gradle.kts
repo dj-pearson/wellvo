@@ -10,7 +10,7 @@ plugins {
 
 android {
     namespace = "net.dailyok.android"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "net.dailyok.android"
@@ -60,7 +60,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // The "release" config always exists; it only has a keystore when all four
+            // KEYSTORE_*/KEY_* values are set. Without one, fall back to debug signing
+            // so the minified build can be tested. Play rejects a debug-signed upload.
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
+                ?: signingConfigs.getByName("debug")
             buildConfigField("String", "SUPABASE_URL", "\"${project.findProperty("SUPABASE_URL") ?: System.getenv("SUPABASE_URL") ?: "https://your-project.supabase.co"}\"")
             buildConfigField("String", "SUPABASE_ANON_KEY", "\"${project.findProperty("SUPABASE_ANON_KEY") ?: System.getenv("SUPABASE_ANON_KEY") ?: "your-anon-key"}\"")
             buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${project.findProperty("GOOGLE_WEB_CLIENT_ID") ?: System.getenv("GOOGLE_WEB_CLIENT_ID") ?: ""}\"")
@@ -148,7 +152,12 @@ dependencies {
     implementation(libs.splashscreen)
 
     // Analytics
-    implementation(libs.telemetry.deck)
+    // The SDK's POM drags in logback-classic, a server-side SLF4J backend. The SDK
+    // never references it, it does not run on Android, and its duplicate
+    // META-INF/INDEX.LIST entries fail resource merging. SLF4J falls back to no-op.
+    implementation(libs.telemetry.deck) {
+        exclude(group = "ch.qos.logback")
+    }
 
     testImplementation(libs.junit)
     testImplementation(libs.mockk)

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.PostgresAction
@@ -273,15 +274,15 @@ class DashboardViewModel @Inject constructor(
             // covers urgent / pattern banners.
             val checkinsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
                 table = "checkins"
-                filter = "family_id=eq.$familyId"
+                filter("family_id", FilterOperator.EQ, familyId)
             }
             val requestsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
                 table = "checkin_requests"
-                filter = "family_id=eq.$familyId"
+                filter("family_id", FilterOperator.EQ, familyId)
             }
             val alertsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
                 table = "alerts"
-                filter = "family_id=eq.$familyId"
+                filter("family_id", FilterOperator.EQ, familyId)
             }
 
             val reload: () -> Unit = {

@@ -31,7 +31,7 @@ keytool -genkeypair \
 
 ### Configuration
 
-Set these in `local.properties` (local dev) or environment variables (CI):
+Set these in `~/.gradle/gradle.properties` (local dev) or environment variables (CI). `local.properties` is not read:
 
 ```properties
 KEYSTORE_PATH=/path/to/dailyok-release.jks
@@ -40,7 +40,11 @@ KEY_ALIAS=dailyok-release
 KEY_PASSWORD=<key_password>
 ```
 
-The `signingConfigs.release` block in `app/build.gradle.kts` reads from `local.properties` first, falling back to env vars. If no release keystore is configured, the build falls back to the debug signing key.
+The `signingConfigs.release` block in `app/build.gradle.kts` reads Gradle properties first, then environment variables. If any of the four is missing, the build silently falls back to the debug signing key, which Play rejects. `SUPABASE_URL` and `SUPABASE_ANON_KEY` are read the same way and fall back to placeholders. Before uploading an APK, check that its certificate is not `CN=Android Debug`:
+
+```bash
+apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
+```
 
 ### Play App Signing
 

@@ -18,6 +18,7 @@ import com.android.billingclient.api.queryPurchasesAsync
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -25,6 +26,7 @@ import net.dailyok.android.network.ApiService
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 enum class SubscriptionTier {
     // Legacy tier, kept for grandfathered families. New signups never land here.
@@ -144,14 +146,14 @@ class SubscriptionService @Inject constructor(
             pendingPurchaseCallback = { result ->
                 result.fold(
                     onSuccess = { continuation.resume(it) },
-                    onFailure = { continuation.resume(throw it) }
+                    onFailure = { continuation.resumeWithException(it) }
                 )
             }
 
             val launchResult = client.launchBillingFlow(activity, flowParams)
             if (launchResult.responseCode != BillingClient.BillingResponseCode.OK) {
                 pendingPurchaseCallback = null
-                continuation.resume(throw BillingError.Unknown(
+                continuation.resumeWithException(BillingError.Unknown(
                     "Launch billing flow failed: ${launchResult.debugMessage}"
                 ))
             }

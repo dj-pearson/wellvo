@@ -114,12 +114,17 @@ fun OnboardingScreen(
             onBack = viewModel::goBack
         )
 
+        // The welcome carousel sizes its pages with weight(), which collapses to
+        // zero height inside a scroll container, so it gets the bounded height.
+        val scroll = if (state.currentStep == OnboardingStep.Welcome) Modifier
+            else Modifier.verticalScroll(rememberScrollState())
+
         // Step content
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 20.dp, vertical = 16.dp)
-                .verticalScroll(rememberScrollState()),
+                .then(scroll),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             when (state.currentStep) {
@@ -225,7 +230,7 @@ private fun WelcomeStep(onGetStarted: () -> Unit) {
         net.dailyok.android.ui.components.OnboardingPage(
             icon = androidx.compose.material.icons.Icons.Default.Shield,
             title = "Privacy first",
-            body = "Your family's data stays private — encrypted and minimized by design."
+            body = "Your family's data stays private — encrypted in transit and at rest, and minimized by design."
         )
     )
 

@@ -44,15 +44,10 @@ data class PaywallFeature(
     val description: String,
 )
 
-data class Testimonial(
-    val quote: String,
-    val author: String,
-)
-
 /**
  * Horizontal carousel showcasing premium features with animated page dots.
  * Designed to be embedded inside a paywall screen — parent provides the
- * feature list, testimonials list, and the CTA button at the bottom.
+ * feature list and the CTA button at the bottom.
  */
 @Composable
 fun PaywallFeatureCarousel(
@@ -169,36 +164,5 @@ fun AnnualSavingsBadge(
             fontWeight = FontWeight.Bold,
             color = DailyOKGold,
         )
-    }
-}
-
-/**
- * A compact testimonial card for social proof.
- */
-@Composable
-fun TestimonialCard(
-    testimonial: Testimonial,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(DailyOKSpacing.md),
-    ) {
-        Column {
-            Text(
-                text = "\u201C${testimonial.quote}\u201D",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.height(DailyOKSpacing.xs))
-            Text(
-                text = "— ${testimonial.author}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 }

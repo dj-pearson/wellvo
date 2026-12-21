@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import net.dailyok.android.R
 import androidx.hilt.navigation.compose.hiltViewModel
 import net.dailyok.android.ui.components.AmbientBackground
@@ -129,7 +131,8 @@ fun DashboardScreen(
     viewModel: DashboardViewModel,
     userId: String,
     modifier: Modifier = Modifier,
-    isViewer: Boolean = false
+    isViewer: Boolean = false,
+    familyViewModel: FamilyViewModel = hiltViewModel()
 ) {
     val receiverCards by viewModel.receiverCards.collectAsState()
     val weeklySummary by viewModel.weeklySummary.collectAsState()
@@ -145,7 +148,6 @@ fun DashboardScreen(
     // Walkthrough state — auto-launches once on first empty Dashboard load,
     // and is re-openable via the empty state's "Get Started" CTA.
     var showWalkthrough by remember { mutableStateOf(false) }
-    val familyViewModel: FamilyViewModel = hiltViewModel()
     LaunchedEffect(userId) { familyViewModel.loadFamily(userId) }
 
     LaunchedEffect(userId) {
@@ -200,11 +202,11 @@ fun DashboardScreen(
             }
         ) {
             when {
-                isLoading && receiverCards.isEmpty -> {
+                isLoading && receiverCards.isEmpty() -> {
                     net.dailyok.android.ui.components.DashboardSkeletonView()
                 }
 
-                receiverCards.isEmpty && !isLoading && errorMessage != null -> {
+                receiverCards.isEmpty() && !isLoading && errorMessage != null -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -239,7 +241,7 @@ fun DashboardScreen(
                     }
                 }
 
-                receiverCards.isEmpty && !isLoading -> {
+                receiverCards.isEmpty() && !isLoading -> {
                     // Auto-present the walkthrough once when the owner lands on
                     // an empty Dashboard for the first time. The CTA below stays
                     // available for re-opens after dismissal.
@@ -605,7 +607,7 @@ private fun ReceiverTimelineComposable(card: ReceiverStatusCard) {
                         Text(
                             text = formatTimeShort(card.checkedInTime),
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = androidx.compose.ui.unit.sp(9)
+                                fontSize = 9.sp
                             ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
