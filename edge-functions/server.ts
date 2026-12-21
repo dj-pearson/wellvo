@@ -22,7 +22,7 @@ const PORT = parseInt(Deno.env.get("PORT") || "9000"); // Optional, defaults to 
 
 // Import auth
 import { verifyRequest, type AuthResult } from "./shared/auth.ts";
-import { checkRateLimit, checkServiceRoleRateLimit } from "./shared/rate-limiter.ts";
+import { checkRateLimit, checkServiceRoleRateLimit, PG_CRON_ROUTES } from "./shared/rate-limiter.ts";
 import { logInfo, logError, withRequestLogging } from "./shared/logger.ts";
 import { isBelowMinimum, forceUpdatePayload } from "./shared/config.ts";
 import { initSentry } from "./shared/sentry.ts";
@@ -60,11 +60,7 @@ import { handleSendDigest } from "./functions/send-digest/index.ts";
 type FunctionHandler = (req: Request, auth: AuthResult) => Promise<Response>;
 
 // Routes that require service role (internal/pg_cron only)
-const serviceRoleOnlyRoutes = new Set([
-  "/send-checkin-notification",
-  "/escalation-tick",
-  "/send-digest",
-]);
+const serviceRoleOnlyRoutes = PG_CRON_ROUTES;
 
 // Routes authenticated by a shared webhook secret instead of a Supabase JWT.
 // Map: route path -> env var name holding the secret. Bypasses verifyRequest;
