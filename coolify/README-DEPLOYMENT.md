@@ -79,7 +79,16 @@ ALTER DATABASE dailyok SET app.service_role_key = 'your-service-role-key';
    - `APNS_PRIVATE_KEY` — base64-encoded .p8 key
    - `APNS_ENVIRONMENT` — `development` or `production`
    - `SUPABASE_NETWORK` — Docker network name from step 1
+   - `SUBSCRIPTION_VERIFICATION_MODE` (optional): `log` (default) or `enforce`; the server does not start on anything else
 4. Deploy
+
+`SUBSCRIPTION_VERIFICATION_MODE` decides what happens to a purchase that arrives without a valid
+App Store signed transaction: `log` grants it as before and logs `Subscription request without a
+valid App Store transaction`, `enforce` refuses it. Switch to `enforce` only when all three hold:
+
+- migration `00058_app_store_transactions.sql` has run;
+- `MIN_SUPPORTED_IOS_APP_VERSION` is a release that sends `signed_transaction`;
+- Google Play purchases are verified too (US-EDGE005). Until then `enforce` refuses every Android purchase.
 
 ### 4. Configure Cloudflare DNS
 

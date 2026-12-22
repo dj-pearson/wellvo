@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "../../shared/supabase.ts";
 import type { AuthResult } from "../../shared/auth.ts";
+import { resolveAuthorizedUserId } from "../../shared/subscription-auth.ts";
 
 /**
  * Handles App Store subscription cancellation/expiration notifications.
@@ -15,14 +16,9 @@ export async function handleSubscriptionCancellation(req: Request, auth: AuthRes
   // failure — the family would keep paid access they had cancelled.
   const { app_account_token } = body;
 
-  // Identify user
-  const userId = app_account_token || auth.userId;
-  if (!userId) {
-    return new Response(
-      JSON.stringify({ error: "User identification required" }),
-      { status: 400, headers: { "Content-Type": "application/json" } }
-    );
-  }
+  const resolved = resolveAuthorizedUserId(app_account_token, auth, "/subscription-cancellation");
+  if ("response" in resolved) return resolved.response;
+  const { userId } = resolved;
 
   // Find user's family
   const { data: family, error: familyError } = await supabaseAdmin

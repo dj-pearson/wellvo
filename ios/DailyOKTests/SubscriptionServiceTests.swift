@@ -197,4 +197,42 @@ final class SubscriptionServiceTests: XCTestCase {
             .filter { !$0.mayFinishTransaction }
         XCTAssertEqual(held.count, 1)
     }
+
+    // MARK: - Backend sync payload (TOP-007)
+
+    func testWebhookBodyAddsTheSignedTransactionAndKeepsEveryExistingField() throws {
+        let user = try XCTUnwrap(UUID(uuidString: "AAAAAAAA-0000-4000-8000-000000000001"))
+        XCTAssertEqual(
+            SubscriptionService.webhookBody(
+                productID: "net.wellvo.family.monthly",
+                transactionID: 2000,
+                originalID: 1000,
+                expirationDate: Date(timeIntervalSince1970: 0),
+                appAccountToken: user,
+                signedTransaction: "header.payload.signature"
+            ),
+            [
+                "product_id": "net.wellvo.family.monthly",
+                "transaction_id": "2000",
+                "original_id": "1000",
+                "expiration_date": "1970-01-01T00:00:00Z",
+                "app_account_token": "AAAAAAAA-0000-4000-8000-000000000001",
+                "signed_transaction": "header.payload.signature",
+            ]
+        )
+    }
+
+    func testWebhookBodySendsEmptyStringsForAMissingExpiryAndAccount() {
+        let body = SubscriptionService.webhookBody(
+            productID: "net.wellvo.addon.receiver",
+            transactionID: 1,
+            originalID: 1,
+            expirationDate: nil,
+            appAccountToken: nil,
+            signedTransaction: "jws"
+        )
+        XCTAssertEqual(body["expiration_date"], "")
+        XCTAssertEqual(body["app_account_token"], "")
+        XCTAssertEqual(body["signed_transaction"], "jws")
+    }
 }

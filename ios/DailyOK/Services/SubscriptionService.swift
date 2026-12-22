@@ -242,7 +242,10 @@ final class SubscriptionService: ObservableObject {
             // `Transaction.updates` redeliver it — the mechanism this comment
             // claimed but did not previously have, because the sync swallowed its
             // own failures (US-IOS139).
-            let outcome = await syncSubscriptionToBackend(transaction)
+            let outcome = await syncSubscriptionToBackend(
+                transaction,
+                signedTransaction: verification.jwsRepresentation
+            )
             if outcome.mayFinishTransaction {
                 await transaction.finish()
             }
@@ -354,7 +357,10 @@ final class SubscriptionService: ObservableObject {
         for await result in Transaction.currentEntitlements {
             guard let transaction = try? checkVerified(result) else { continue }
             if let expiry = transaction.expirationDate, expiry <= Date() { continue }
-            let outcome = await syncSubscriptionToBackend(transaction)
+            let outcome = await syncSubscriptionToBackend(
+                transaction,
+                signedTransaction: result.jwsRepresentation
+            )
             if case .transientFailure = outcome { allSettled = false }
         }
         return allSettled
@@ -437,7 +443,10 @@ final class SubscriptionService: ObservableObject {
                 // transactions, so finishing a renewal whose sync failed means it
                 // is never re-pushed and the user silently loses provisioned
                 // entitlements. Holding it unfinished is how it comes back.
-                let outcome = await syncSubscriptionToBackend(transaction)
+                let outcome = await syncSubscriptionToBackend(
+                    transaction,
+                    signedTransaction: result.jwsRepresentation
+                )
                 if outcome.mayFinishTransaction {
                     await transaction.finish()
                 }
@@ -468,6 +477,28 @@ final class SubscriptionService: ObservableObject {
         }
     }
 
+    /// The `subscription-webhook` request. `signed_transaction` is Apple's signed
+    /// copy of the transaction, which the server verifies before trusting the
+    /// purchase (TOP-007). The other fields stay as they were, for a server that
+    /// does not read it yet.
+    nonisolated static func webhookBody(
+        productID: String,
+        transactionID: UInt64,
+        originalID: UInt64,
+        expirationDate: Date?,
+        appAccountToken: UUID?,
+        signedTransaction: String
+    ) -> [String: String] {
+        [
+            "product_id": productID,
+            "transaction_id": String(transactionID),
+            "original_id": String(originalID),
+            "expiration_date": expirationDate?.ISO8601Format() ?? "",
+            "app_account_token": appAccountToken?.uuidString ?? "",
+            "signed_transaction": signedTransaction,
+        ]
+    }
+
     /// Sync subscription status to the Supabase backend with exponential backoff retry
     /// Push one entitlement to the backend. Returns the outcome so callers can
     /// decide whether it is safe to finish the transaction.
@@ -479,18 +510,23 @@ final class SubscriptionService: ObservableObject {
     /// invisible they finished unconditionally, and `Transaction.updates` only
     /// redelivers transactions that were never finished (US-IOS139).
     @discardableResult
-    private func syncSubscriptionToBackend(_ transaction: StoreKit.Transaction, attempt: Int = 1) async -> SyncOutcome {
+    private func syncSubscriptionToBackend(
+        _ transaction: StoreKit.Transaction,
+        signedTransaction: String,
+        attempt: Int = 1
+    ) async -> SyncOutcome {
         let maxRetries = 3
         do {
             try await EdgeFunctionsClient.invoke(
                 "subscription-webhook",
-                body: [
-                    "product_id": transaction.productID,
-                    "transaction_id": String(transaction.id),
-                    "original_id": String(transaction.originalID),
-                    "expiration_date": transaction.expirationDate?.ISO8601Format() ?? "",
-                    "app_account_token": transaction.appAccountToken?.uuidString ?? "",
-                ]
+                body: Self.webhookBody(
+                    productID: transaction.productID,
+                    transactionID: transaction.id,
+                    originalID: transaction.originalID,
+                    expirationDate: transaction.expirationDate,
+                    appAccountToken: transaction.appAccountToken,
+                    signedTransaction: signedTransaction
+                )
             )
             return .synced
         } catch {
@@ -514,7 +550,11 @@ final class SubscriptionService: ObservableObject {
             if attempt < maxRetries && !NetworkRetry.isNonRetryable(error) {
                 let delay = UInt64(pow(2.0, Double(attempt))) * 1_000_000_000 // exponential backoff
                 try? await Task.sleep(nanoseconds: delay)
-                return await syncSubscriptionToBackend(transaction, attempt: attempt + 1)
+                return await syncSubscriptionToBackend(
+                    transaction,
+                    signedTransaction: signedTransaction,
+                    attempt: attempt + 1
+                )
             }
             Log.subscription.error("Failed to sync subscription after \(attempt, privacy: .public) attempt(s): \(error.localizedDescription, privacy: .public)")
             errorMessage = String(localized: "Subscription activated. We're still finishing setup and will retry shortly.")

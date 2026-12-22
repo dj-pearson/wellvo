@@ -18,6 +18,15 @@ for (const varName of REQUIRED_ENV_VARS) {
   }
 }
 
+// Decides whether an unverified purchase is granted, so a typo must not be
+// silently read as either mode.
+try {
+  subscriptionVerificationMode();
+} catch (error) {
+  console.error(`FATAL: ${(error as Error).message}. Server cannot start.`);
+  Deno.exit(1);
+}
+
 const PORT = parseInt(Deno.env.get("PORT") || "9000"); // Optional, defaults to 9000
 
 // Import auth
@@ -26,6 +35,7 @@ import { checkRateLimit, checkServiceRoleRateLimit, PG_CRON_ROUTES } from "./sha
 import { logInfo, logError, withRequestLogging } from "./shared/logger.ts";
 import { isBelowMinimum, forceUpdatePayload } from "./shared/config.ts";
 import { initSentry } from "./shared/sentry.ts";
+import { subscriptionVerificationMode } from "./shared/subscription-verification.ts";
 
 // Initialize error reporting before we start serving so every logError() and
 // the top-level handler catch routes to the Daily OK Sentry project.
