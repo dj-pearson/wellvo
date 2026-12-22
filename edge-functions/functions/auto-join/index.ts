@@ -102,8 +102,10 @@ async function tryMatchPhone(
     );
   });
 
-  // One this app cannot take stays open for when it can.
-  const invite = matching.find((inv: { role: string }) => !joinRefusal(inv.role, client));
+  // One this app cannot take stays open for when it can. One to check in goes first:
+  // apps look here only while the person has no family, so the other is not found again.
+  const invite = matching.find((inv: { role: string }) => inv.role === "receiver") ??
+    matching.find((inv: { role: string }) => !joinRefusal(inv.role, client));
 
   if (!invite && matching.length > 0) {
     const { error, reason } = joinRefusal(matching[0].role, client)!;

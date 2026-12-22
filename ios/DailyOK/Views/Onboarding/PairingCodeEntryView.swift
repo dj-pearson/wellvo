@@ -166,9 +166,18 @@ struct PairingCodeEntryView: View {
                 .padding(.horizontal, 32)
 
             Button(role == .viewer ? "Done" : "Start Checking In") {
-                appState.showPairingCodeEntry = false
-                appState.isOnboarding = false
-                appState.currentUserRole = role
+                Task {
+                    // Joining by code has no notifications step, and without the
+                    // permission neither the reminder nor the alert arrives. The
+                    // system asks only once, so this is silent if it already did.
+                    _ = try? await PushNotificationService.shared.requestPermission()
+                    // This screen can also open for someone who already has a home
+                    // (they signed in again to enter a code). Theirs comes first.
+                    let home = (try? await FamilyService.shared.getCurrentUserRole()) ?? role
+                    appState.showPairingCodeEntry = false
+                    appState.isOnboarding = false
+                    appState.currentUserRole = home
+                }
             }
             .buttonStyle(.borderedProminent)
             .tint(DailyOKColor.green500)

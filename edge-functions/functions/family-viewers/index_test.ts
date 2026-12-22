@@ -231,6 +231,14 @@ Deno.test("an invite to check in is redeemed as before by the apps already insta
   assertEquals(redeemed, ["to-check-in"]);
 });
 
+Deno.test("the phone number joins someone to check in before it joins them to get alerts", async () => {
+  // Apps look for an invite only while the person has no family, so the one left over is
+  // not looked for again. Missing the check-ins is the worse of the two.
+  const redeemed: string[] = [];
+  const r = await paths.phone(joining([viewerInvite, receiverInvite], redeemed), { accepts_viewer: true });
+  assertEquals([r.body.role, redeemed], ["receiver", ["to-check-in"]]);
+});
+
 Deno.test("a plan that is full says so in words for the kind of invite", async () => {
   const full = { status: "limit_reached", family_id: FAMILY };
   for (const [path, join] of Object.entries(paths)) {

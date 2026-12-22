@@ -18,6 +18,7 @@ import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.auth.user.UserSession
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
+import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.buildJsonObject
@@ -238,6 +239,9 @@ class AuthService @Inject constructor(
             .select(Columns.list("role")) {
                 filter { eq("user_id", userId) }
                 filter { eq("status", "active") }
+                // The enum's order is owner, receiver, viewer. Someone who checks in to
+                // one family and gets alerts about another needs the check-in screen.
+                order("role", Order.ASCENDING)
                 limit(1)
             }
             .decodeList<RoleOnly>()

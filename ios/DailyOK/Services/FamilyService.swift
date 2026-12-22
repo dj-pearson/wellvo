@@ -193,6 +193,9 @@ actor FamilyService {
             .select()
             .eq("user_id", value: session.user.id.uuidString)
             .eq("status", value: MemberStatus.active.rawValue)
+            // The enum's order is owner, receiver, viewer. Someone who checks in to one
+            // family and gets alerts about another needs the check-in screen.
+            .order("role")
             .limit(1)
             .execute()
             .value
@@ -289,9 +292,10 @@ actor FamilyService {
 
     /// Accept an invite link. Returns what the server says about the family
     /// joined (both fields are nil against an older backend).
-    @discardableResult
+    ///
     /// `accepts_viewer`, here and below: this build opens the viewer home for a viewer
     /// invite. Without it the server refuses those and asks for an app update.
+    @discardableResult
     func acceptInvite(token: String) async throws -> JoinDetails {
         let response: JoinDetailsResponse = try await EdgeFunctionsClient.invoke(
             "invite-receiver",

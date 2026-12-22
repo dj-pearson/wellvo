@@ -1,5 +1,9 @@
 package net.dailyok.android.ui.screens.onboarding
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -99,6 +103,7 @@ fun PairingCodeScreen(
                     PairingCodeSuccess(
                         familyName = uiState.familyName,
                         checkinTime = uiState.checkinTime,
+                        isViewer = uiState.role == "viewer",
                         onContinue = onComplete
                     )
                 }
@@ -198,8 +203,15 @@ private fun PairingCodeEntry(
 private fun PairingCodeSuccess(
     familyName: String?,
     checkinTime: String?,
+    isViewer: Boolean,
     onContinue: () -> Unit
 ) {
+    // Joining by code has no notifications step, and without the permission neither the
+    // reminder nor the alert is shown.
+    val askForNotifications = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { onContinue() }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -230,7 +242,15 @@ private fun PairingCodeSuccess(
             Spacer(modifier = Modifier.height(8.dp))
         }
 
-        if (checkinTime != null) {
+        if (isViewer) {
+            Text(
+                text = stringResource(R.string.viewer_onboarding_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+        } else if (checkinTime != null) {
             Text(
                 text = stringResource(R.string.pairing_checkin_time, checkinTime),
                 style = MaterialTheme.typography.bodyMedium,
@@ -243,7 +263,13 @@ private fun PairingCodeSuccess(
         }
 
         Button(
-            onClick = onContinue,
+            onClick = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    askForNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    onContinue()
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary

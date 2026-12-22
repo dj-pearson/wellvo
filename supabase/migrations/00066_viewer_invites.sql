@@ -17,7 +17,8 @@
 --     passes the signed-in user, and each function checks that they own the family.
 --   * redeem_invite() and set_family_mode() (00065), handle_subscription_downgrade()
 --     (00005): those bodies, using the limit above. redeem_invite() also no longer
---     lets an owner without a membership row join their own family as a viewer.
+--     lets an owner without a membership row join their own family as a viewer, and
+--     leaves the role and name of someone who checks in to another family alone.
 --   * Apps cannot see viewer invites in invite_tokens. See section 4.
 --
 -- WHAT HAPPENS TO THE FREE FRIEND
@@ -91,7 +92,8 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 -- -----------------------------------------------------------------------------
 -- 2. Joining, and leaving solo mode
 -- -----------------------------------------------------------------------------
--- 00065's body, except the owner check and the viewer limit.
+-- 00065's body, except the owner check, the viewer limit, and that someone who checks in
+-- to another family keeps their role and name when they join this one as a viewer.
 CREATE OR REPLACE FUNCTION redeem_invite(
     p_invite_id UUID,
     p_user_id UUID,
@@ -107,7 +109,7 @@ DECLARE
     v_limit INT;
     v_active INT;
     v_tz TEXT;
-    v_owns_family BOOLEAN;
+    v_keeps_profile BOOLEAN;
     v_owner_name TEXT;
 BEGIN
     SELECT * INTO v_invite
@@ -205,9 +207,15 @@ BEGIN
 
     -- users.role drives app routing. Someone who owns a family stays an owner
     -- and keeps the name they chose; otherwise the owner's name for the
-    -- receiver ("Mom") is what the family sees, as before.
-    SELECT EXISTS (SELECT 1 FROM families WHERE owner_id = p_user_id) INTO v_owns_family;
-    IF NOT v_owns_family THEN
+    -- receiver ("Mom") is what the family sees, as before. A friend's name for someone
+    -- must not replace it in the alerts about them, so it stays when they join as a viewer.
+    SELECT EXISTS (SELECT 1 FROM families WHERE owner_id = p_user_id)
+        OR (v_invite.role = 'viewer' AND EXISTS (
+            SELECT 1 FROM family_members
+            WHERE user_id = p_user_id AND role = 'receiver' AND status = 'active'
+        ))
+    INTO v_keeps_profile;
+    IF NOT v_keeps_profile THEN
         UPDATE users
         SET role = v_invite.role,
             display_name = CASE

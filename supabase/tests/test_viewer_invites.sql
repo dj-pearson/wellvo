@@ -123,6 +123,23 @@ BEGIN
     ASSERT pg_temp.invite(v_family, v_owner, '+15005550113')->>'status' = 'created';
 END $$;
 
+-- Someone who checks in to one family and gets alerts about another is still, first of
+-- all, someone who checks in, under the name their own family knows them by.
+DO $$
+DECLARE
+    v_owner UUID := pg_temp.person(); v_family UUID := pg_temp.family(v_owner);
+    v_friend UUID := pg_temp.person(); v_solo UUID := pg_temp.family(v_friend);
+    v_mom UUID := pg_temp.person('+15005550161'); v_invite UUID;
+BEGIN
+    INSERT INTO invite_tokens (family_id, role, name, token) VALUES (v_family, 'receiver', 'Mom', 'mom') RETURNING id INTO v_invite;
+    ASSERT redeem_invite(v_invite, v_mom)->>'status' = 'joined';
+    PERFORM pg_temp.go(v_friend, v_solo, 'solo');
+    v_invite := (pg_temp.invite(v_solo, v_friend, '+15005550161')->>'invite_id')::uuid;
+    ASSERT redeem_invite(v_invite, v_mom)->>'role' = 'viewer';
+    ASSERT pg_temp.alerted(v_solo) = ARRAY[v_mom];
+    ASSERT (SELECT role = 'receiver' AND display_name = 'Mom' FROM users WHERE id = v_mom), 'still a receiver called Mom';
+END $$;
+
 -- The limit is checked again on joining: the plan may have changed since.
 DO $$
 DECLARE v_owner UUID := pg_temp.person(); v_family UUID := pg_temp.family(v_owner); v_invite UUID; v_late UUID := pg_temp.person();
