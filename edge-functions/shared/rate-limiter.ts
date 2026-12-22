@@ -23,6 +23,7 @@ setInterval(() => {
 // Per-endpoint limits (requests per minute)
 const ENDPOINT_LIMITS: Record<string, number> = {
   "/invite-receiver": 5,
+  "/text-receiver": 10,
   "/on-demand-checkin": 10,
   "/redeem-code": 5, // Stricter limit: 6-digit code = 1M combinations
   // Admin blog: blog_status + list_posts poll at 5s intervals during a

@@ -14,6 +14,8 @@ import { decideStep, ownerWasReached, planResend } from "../../shared/escalation
 import type { PriorRow } from "../../shared/escalation-outcome.ts";
 import { escalatesToFriends, tellNobodyWasAlerted } from "../../shared/solo-family.ts";
 import { buildFriendAlert } from "../../shared/solo-copy.ts";
+import { textChannelFor } from "../../shared/text-checkins.ts";
+import { buildReminderText } from "../../shared/sms-copy.ts";
 
 const PATH = "/escalation-tick";
 
@@ -234,12 +236,22 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
       .single();
     const slotKey = (requestRow?.slot_key as string | null | undefined) ?? null;
 
+    const channel = await textChannelFor(receiver_id, family_id);
+    if (channel === "unknown") return lookupFailedResponse(escalation_step, receiver_id);
+    // They replied STOP: nothing to send, and the family is told at the next step.
+    if (channel !== "app" && !channel.active) {
+      return new Response(
+        JSON.stringify({ success: true, skipped: "texts_stopped", escalation_step }),
+        { headers: { "Content-Type": "application/json" } }
+      );
+    }
+
     return await runStep(body, escalation_step, [{ userId: receiver_id, role: "receiver" }], {
       apns: buildCheckinPayload("", request_id, "escalation", escalation_step, undefined, slotKey),
       apnsOptions: { priority: 10 },
       fcm: buildFCMCheckinPayload("", request_id, receiver_id, "escalation", escalation_step, undefined, slotKey),
-      sms: "",
-    });
+      sms: channel === "app" ? "" : buildReminderText(channel.ownerName),
+    }, false, channel === "app" ? undefined : channel.phone);
   }
 
   const { data: receiver } = await supabaseAdmin
@@ -359,6 +371,8 @@ async function runStep(
   message: AlertMessage,
   /** The recipients are a solo user's friends, at step 2 as well as 3. */
   solo = false,
+  /** Set when the receiver checks in by text. */
+  textTo?: string,
 ): Promise<Response> {
   const { request_id, receiver_id, family_id } = body;
   const role = step <= 1 ? "receiver" : step === 2 && !solo ? "owner" : "viewer";
@@ -377,7 +391,7 @@ async function runStep(
   const { toSend, alreadyReached, existingRowIds, alreadyEmailed } = planResend(recipients, prior);
 
   const sms = role === "receiver" || toSend.length === 0
-    ? { enabled: false, failed: false }
+    ? { enabled: textTo !== undefined, failed: false }
     : await readSmsSetting(receiver_id, family_id);
   const sent = await deliverAlert({
     recipients: toSend,
@@ -387,6 +401,7 @@ async function runStep(
     existingRowIds,
     alreadyEmailed,
     callerReportsFailure: true,
+    textTo,
     path: PATH,
   });
 

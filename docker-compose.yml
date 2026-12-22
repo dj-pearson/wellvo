@@ -36,6 +36,9 @@ services:
       - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
       - TWILIO_FROM_NUMBER=${TWILIO_FROM_NUMBER}
       - TWILIO_MESSAGING_SERVICE_SID=${TWILIO_MESSAGING_SERVICE_SID}
+      # Check-ins by text; off unless "true". See coolify/README-DEPLOYMENT.md first
+      - TEXT_CHECKINS_ENABLED=${TEXT_CHECKINS_ENABLED:-false}
+      - TWILIO_INBOUND_URL=${TWILIO_INBOUND_URL:-https://functions.dailyok.net/twilio-inbound}
       # Alert and setup emails; off until all three are set. See coolify/README-DEPLOYMENT.md
       - RESEND_API_KEY=${RESEND_API_KEY:-}
       - EMAIL_FROM=${EMAIL_FROM:-}

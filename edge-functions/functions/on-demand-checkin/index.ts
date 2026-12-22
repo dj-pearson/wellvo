@@ -7,6 +7,7 @@ import { deactivatePushToken } from "../../shared/push-tokens.ts";
 import { buildPromptLogRow } from "../../shared/escalation-outcome.ts";
 import { logError } from "../../shared/logger.ts";
 import type { AuthResult } from "../../shared/auth.ts";
+import { sendTextPrompt, textChannelFor } from "../../shared/text-checkins.ts";
 
 interface OnDemandRequest {
   receiver_id: string;
@@ -57,6 +58,15 @@ export async function handleOnDemandCheckin(req: Request, auth: AuthResult): Pro
     );
   }
 
+  const channel = await textChannelFor(receiver_id, family_id);
+  if (channel !== "app" && channel !== "unknown" && !channel.active) {
+    // A request nobody can be asked about would only end in a missed check-in alert.
+    return new Response(
+      JSON.stringify({ error: "They replied STOP, so we can't text them. They can text START to get check-ins again." }),
+      { status: 409, headers: { "Content-Type": "application/json" } }
+    );
+  }
+
   // Get the owner's name for the notification
   const { data: owner } = await supabaseAdmin
     .from("users")
@@ -93,6 +103,20 @@ export async function handleOnDemandCheckin(req: Request, auth: AuthResult): Pro
     return new Response(
       JSON.stringify({ error: "Failed to create check-in request" }),
       { status: 500, headers: { "Content-Type": "application/json" } }
+    );
+  }
+
+  // The request exists by now and escalates on its own clock, so failing to send
+  // it does not turn the answer into an error.
+  if (channel !== "app" && channel !== "unknown") {
+    const { failure } = await sendTextPrompt(channel, {
+      receiverId: receiver_id,
+      requestId: request.id,
+      type: "on_demand",
+    });
+    return new Response(
+      JSON.stringify({ success: true, request_id: request.id, device_reached: failure === null }),
+      { headers: { "Content-Type": "application/json" } }
     );
   }
 
