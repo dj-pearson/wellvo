@@ -23,235 +23,42 @@ struct SettingsView: View {
     @AppStorage(EscalationActivityManager.toggleKey) private var liveActivitiesEnabled = true
 
     private var isOwner: Bool { appState.currentUserRole == .owner }
+    /// They check in themselves, so the settings about watching someone don't apply.
+    private var isSolo: Bool { isOwner && appState.familyMode == .solo }
+
+    /// Set when shown as a sheet, which needs its own way out.
+    private let onDone: (() -> Void)?
+
+    init(onDone: (() -> Void)? = nil) {
+        self.onDone = onDone
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                // Account
-                Section("Account") {
-                    if let user = authViewModel.currentUser {
-                        HStack {
-                            // Higher-contrast avatar: a solid fill with white
-                            // initials under Increase Contrast, rather than green
-                            // initials on a 20%-green wash (US-IOS106).
-                            Circle()
-                                .fill(contrast == .increased ? DailyOKColor.green700 : Color.green.opacity(0.2))
-                                .frame(width: 40, height: 40)
-                                .overlay {
-                                    Text(String(user.displayName.prefix(1)).uppercased())
-                                        .fontWeight(.bold)
-                                        .foregroundStyle(contrast == .increased ? .white : .green)
-                                }
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(user.displayName)
-                                    .font(.body)
-                                Text(user.email ?? "")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-
-                // Link Apple ID
-                Section {
-                    if authViewModel.hasLinkedApple {
-                        Label("Apple ID Linked", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                    } else {
-                        SignInWithAppleButton(.continue) { request in
-                            authViewModel.configureAppleLinkRequest(request)
-                        } onCompletion: { result in
-                            Task { await authViewModel.linkAppleID(result) }
-                        }
-                        .signInWithAppleButtonStyle(
-                            colorScheme == .dark ? .white : .black
-                        )
-                        .frame(height: 44)
-                        .disabled(authViewModel.isLinkingApple)
-
-                        if authViewModel.isLinkingApple {
-                            ProgressView()
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
-
-                    if let message = authViewModel.linkAppleMessage {
-                        Text(message)
-                            .font(.caption)
-                            .foregroundStyle(
-                                authViewModel.hasLinkedApple ? .green : .red
-                            )
-                    }
-                } header: {
-                    Text("Apple ID")
-                } footer: {
-                    if !authViewModel.hasLinkedApple {
-                        Text("Link your Apple ID so you can use Sign in with Apple to access this account.")
-                    }
-                }
-
-                // Subscription — owners only
-                if isOwner {
-                    Section("Subscription") {
-                        HStack {
-                            Text("Current Plan")
-                            Spacer()
-                            Text(subscriptionService.currentTier.displayName)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        if subscriptionService.currentTier != .free {
-                            // Active subscriber: open Apple's system management sheet
-                            // (cancel/change plan) rather than the marketing paywall.
-                            Button("Manage Subscription") {
-                                showManageSubscriptions = true
-                            }
-                        } else {
-                            NavigationLink("View Plans") {
-                                SubscriptionView()
-                            }
-                        }
-
-                        Button {
-                            Task { await restorePurchases() }
-                        } label: {
-                            HStack {
-                                Text("Restore Purchases")
-                                Spacer()
-                                if isRestoring {
-                                    ProgressView()
-                                }
-                            }
-                        }
-                        .disabled(isRestoring || subscriptionService.isLoading)
-                    }
-                }
-
-                // Notifications
-                Section("Notifications") {
-                    Button {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    } label: {
-                        HStack {
-                            Label("Notification Settings", systemImage: "bell.badge")
-                            Spacer()
-                            Image(systemName: "arrow.up.forward.app")
-                                .foregroundStyle(.secondary)
-                                .font(.footnote)
-                        }
-                    }
-                    .accessibilityHint("Opens iOS Settings to manage notifications for Daily OK")
-
-                    if isOwner {
-                        Toggle(isOn: $liveActivitiesEnabled) {
-                            Label("Live Activity for Missed Check-ins", systemImage: "bell.and.waves.left.and.right")
-                        }
-                        .tint(DailyOKColor.green500)
-                        .onChange(of: liveActivitiesEnabled) { _, enabled in
-                            if !enabled { EscalationActivityManager.endAll() }
-                        }
-
-                        NavigationLink {
-                            CaregiverDigestView()
-                        } label: {
-                            Label("Daily Summary", systemImage: "envelope.badge")
-                        }
-                    }
-                }
-
-                Section("Devices") {
-                    NavigationLink {
-                        WatchSetupGuideView()
-                    } label: {
-                        Label("Set Up Apple Watch", systemImage: "applewatch")
-                    }
-                }
-
-                // Feedback
-                Section {
-                    Toggle(isOn: $appState.hapticsEnabled) {
-                        Label("Haptic Feedback", systemImage: "waveform.path")
-                    }
-                    .tint(DailyOKColor.green500)
-                } header: {
-                    Text("Feedback")
-                } footer: {
-                    Text("Subtle taps on navigation and buttons. Success and error notifications always fire.")
-                }
-
-                // Data & Privacy
-                Section("Data & Privacy") {
-                    Button {
-                        Task { await exportUserData() }
-                    } label: {
-                        HStack {
-                            Label("Export My Data", systemImage: "square.and.arrow.up")
-                            Spacer()
-                            if isExportingData {
-                                ProgressView()
-                            }
-                        }
-                    }
-                    .disabled(isExportingData)
-
-                    NavigationLink {
-                        DataRetentionView()
-                    } label: {
-                        Label("Data Retention", systemImage: "clock.arrow.circlepath")
-                    }
-                }
-
-                // About
-                Section("About") {
-                    HStack {
-                        Text("Version")
-                        Spacer()
-                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0")
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Link("Privacy Policy", destination: URL(string: "https://dailyok.net/privacy")!)
-                    Link("Terms of Service", destination: URL(string: "https://dailyok.net/terms")!)
-                }
-
-                // Sign Out
-                Section {
-                    Button("Sign Out", role: .destructive) {
-                        showSignOutConfirmation = true
-                    }
-                }
-
-                // Delete Account
-                Section {
-                    Button(role: .destructive) {
-                        showDeleteConfirmation = true
-                    } label: {
-                        HStack {
-                            Text("Delete Account")
-                            Spacer()
-                            if isDeleting {
-                                ProgressView()
-                            }
-                        }
-                    }
-                    .disabled(isDeleting)
-                } footer: {
-                    if subscriptionService.currentTier != .free {
-                        Text("Permanently deletes your account, family, and all associated data. This cannot be undone. Deleting your account does not cancel your App Store subscription — cancel it in Manage Subscription.")
-                    } else {
-                        Text("Permanently deletes your account, family, and all associated data. This cannot be undone.")
-                    }
-                }
+                accountSection
+                appleIDSection
+                subscriptionSection
+                notificationsSection
+                soloEntrySection
+                devicesSection
+                feedbackSection
+                dataSection
+                aboutSection
+                signOutSection
+                deleteAccountSection
             }
             .readableContentWidth()
             .scrollContentBackground(.hidden)
             .background(AmbientBackground(tone: .neutral))
             .navigationTitle("Settings")
+            .toolbar {
+                if let onDone {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done", action: onDone)
+                    }
+                }
+            }
             .alert("Sign Out", isPresented: $showSignOutConfirmation) {
                 Button("Sign Out", role: .destructive) {
                     DailyOKHaptics.warning()
@@ -327,6 +134,258 @@ struct SettingsView: View {
                 Button("OK", role: .cancel) { settingsError = nil }
             } message: { message in
                 Text(message)
+            }
+        }
+    }
+
+    // One property per section: as a single expression the compiler gives up on it.
+
+    private var accountSection: some View {
+        Section("Account") {
+            if let user = authViewModel.currentUser {
+                HStack {
+                    // Higher-contrast avatar: a solid fill with white
+                    // initials under Increase Contrast, rather than green
+                    // initials on a 20%-green wash (US-IOS106).
+                    Circle()
+                        .fill(contrast == .increased ? DailyOKColor.green700 : Color.green.opacity(0.2))
+                        .frame(width: 40, height: 40)
+                        .overlay {
+                            Text(String(user.displayName.prefix(1)).uppercased())
+                                .fontWeight(.bold)
+                                .foregroundStyle(contrast == .increased ? .white : .green)
+                        }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(user.displayName)
+                            .font(.body)
+                        Text(user.email ?? "")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    private var appleIDSection: some View {
+        Section {
+            if authViewModel.hasLinkedApple {
+                Label("Apple ID Linked", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            } else {
+                SignInWithAppleButton(.continue) { request in
+                    authViewModel.configureAppleLinkRequest(request)
+                } onCompletion: { result in
+                    Task { await authViewModel.linkAppleID(result) }
+                }
+                .signInWithAppleButtonStyle(
+                    colorScheme == .dark ? .white : .black
+                )
+                .frame(height: 44)
+                .disabled(authViewModel.isLinkingApple)
+
+                if authViewModel.isLinkingApple {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                }
+            }
+
+            if let message = authViewModel.linkAppleMessage {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(
+                        authViewModel.hasLinkedApple ? .green : .red
+                    )
+            }
+        } header: {
+            Text("Apple ID")
+        } footer: {
+            if !authViewModel.hasLinkedApple {
+                Text("Link your Apple ID so you can use Sign in with Apple to access this account.")
+            }
+        }
+    }
+
+    /// Owners only.
+    @ViewBuilder
+    private var subscriptionSection: some View {
+        if isOwner {
+            Section("Subscription") {
+                HStack {
+                    Text("Current Plan")
+                    Spacer()
+                    Text(subscriptionService.currentTier.displayName)
+                        .foregroundStyle(.secondary)
+                }
+
+                if subscriptionService.currentTier != .free {
+                    // Active subscriber: open Apple's system management sheet
+                    // (cancel/change plan) rather than the marketing paywall.
+                    Button("Manage Subscription") {
+                        showManageSubscriptions = true
+                    }
+                } else {
+                    NavigationLink("View Plans") {
+                        SubscriptionView()
+                    }
+                }
+
+                Button {
+                    Task { await restorePurchases() }
+                } label: {
+                    HStack {
+                        Text("Restore Purchases")
+                        Spacer()
+                        if isRestoring {
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(isRestoring || subscriptionService.isLoading)
+            }
+        }
+    }
+
+    private var notificationsSection: some View {
+        Section("Notifications") {
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            } label: {
+                HStack {
+                    Label("Notification Settings", systemImage: "bell.badge")
+                    Spacer()
+                    Image(systemName: "arrow.up.forward.app")
+                        .foregroundStyle(.secondary)
+                        .font(.footnote)
+                }
+            }
+            .accessibilityHint("Opens iOS Settings to manage notifications for Daily OK")
+
+            if isOwner && !isSolo {
+                Toggle(isOn: $liveActivitiesEnabled) {
+                    Label("Live Activity for Missed Check-ins", systemImage: "bell.and.waves.left.and.right")
+                }
+                .tint(DailyOKColor.green500)
+                .onChange(of: liveActivitiesEnabled) { _, enabled in
+                    if !enabled { EscalationActivityManager.endAll() }
+                }
+
+                NavigationLink {
+                    CaregiverDigestView()
+                } label: {
+                    Label("Daily Summary", systemImage: "envelope.badge")
+                }
+            }
+        }
+    }
+
+    private var devicesSection: some View {
+        Section("Devices") {
+            NavigationLink {
+                WatchSetupGuideView()
+            } label: {
+                Label("Set Up Apple Watch", systemImage: "applewatch")
+            }
+        }
+    }
+
+    private var feedbackSection: some View {
+        Section {
+            Toggle(isOn: $appState.hapticsEnabled) {
+                Label("Haptic Feedback", systemImage: "waveform.path")
+            }
+            .tint(DailyOKColor.green500)
+        } header: {
+            Text("Feedback")
+        } footer: {
+            Text("Subtle taps on navigation and buttons. Success and error notifications always fire.")
+        }
+    }
+
+    private var dataSection: some View {
+        Section("Data & Privacy") {
+            Button {
+                Task { await exportUserData() }
+            } label: {
+                HStack {
+                    Label("Export My Data", systemImage: "square.and.arrow.up")
+                    Spacer()
+                    if isExportingData {
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(isExportingData)
+
+            NavigationLink {
+                DataRetentionView()
+            } label: {
+                Label("Data Retention", systemImage: "clock.arrow.circlepath")
+            }
+        }
+    }
+
+    private var aboutSection: some View {
+        Section("About") {
+            HStack {
+                Text("Version")
+                Spacer()
+                Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0")
+                    .foregroundStyle(.secondary)
+            }
+
+            Link("Privacy Policy", destination: URL(string: "https://dailyok.net/privacy")!)
+            Link("Terms of Service", destination: URL(string: "https://dailyok.net/terms")!)
+        }
+    }
+
+    private var signOutSection: some View {
+        Section {
+            Button("Sign Out", role: .destructive) {
+                showSignOutConfirmation = true
+            }
+        }
+    }
+
+    private var deleteAccountSection: some View {
+        Section {
+            Button(role: .destructive) {
+                showDeleteConfirmation = true
+            } label: {
+                HStack {
+                    Text("Delete Account")
+                    Spacer()
+                    if isDeleting {
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(isDeleting)
+        } footer: {
+            if subscriptionService.currentTier != .free {
+                Text("Permanently deletes your account, family, and all associated data. This cannot be undone. Deleting your account does not cancel your App Store subscription — cancel it in Manage Subscription.")
+            } else {
+                Text("Permanently deletes your account, family, and all associated data. This cannot be undone.")
+            }
+        }
+    }
+
+    /// The way into 'For myself' for someone who already has a family of their own.
+    @ViewBuilder
+    private var soloEntrySection: some View {
+        if isOwner && !isSolo {
+            Section {
+                Button {
+                    appState.isSettingUpSolo = true
+                } label: {
+                    Label("Check in for myself", systemImage: "person.fill.checkmark")
+                }
+            } footer: {
+                Text("Check in every day yourself, and have a friend alerted if you miss one. This works while nobody else checks in to your family.")
             }
         }
     }

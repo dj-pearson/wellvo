@@ -21,6 +21,9 @@
 		B1B00006 /* DailyOKAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00006; };
 		B1B00200 /* CareNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00200; };
 		B1B00007 /* DailyOKError.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00007; };
+		B1B00020 /* UrgentRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00020; };
+		B1B00023 /* CheckInPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00023; };
+		B1B00024 /* OnDemandCheckInResult.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00024; };
 		/* Services */
 		B1C00001 /* AnalyticsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C00001; };
 		B1C00002 /* AuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C00002; };
@@ -56,6 +59,7 @@
 		B1F00005 /* CheckInReportGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00005; };
 		B1F00006 /* CheckInTrendChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00006; };
 		B1F00007 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00007; };
+		B1F00230 /* UnreachedPromptAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00230; };
 		B1F00202 /* CareNotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00202; };
 		B1F00008 /* FamilyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00008; };
 		B1F00009 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00009; };
@@ -64,6 +68,7 @@
 		/* Views/Receiver */
 		B1F0000B /* ReceiverHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F0000B; };
 		B1F00203 /* HealthSharingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00203; };
+		B1F00204 /* UrgentHelpView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00204; };
 		/* Views/Settings */
 		B1F0000C /* NotificationPermissionBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F0000C; };
 		B1F0000D /* ReceiverSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F0000D; };
@@ -155,6 +160,9 @@
 		B3U00013 /* AuthViewModelSignOutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00013; };
 		B3U00014 /* OfflineSessionRestoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00014; };
 		B3U00015 /* OnboardingViewModelFamilyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00015; };
+		B3U00016 /* UrgentRequestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00016; };
+		B3U00023 /* CheckInPromptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00023; };
+		B3U00024 /* OnDemandCheckInResultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00024; };
 		/* Widget extension sources */
 		B5F00001 /* DailyOKWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5F00001; };
 		B5F00002 /* CheckInWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5F00002; };
@@ -208,6 +216,19 @@
 		B7R00004 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F7F00004; };
 		/* Embed the notification service extension into the app */
 		BEMB0004 /* DailyOKNotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F7P00001; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		B1A00017 /* AppHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A00017; };
+		B1B00170 /* FamilyMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00170; };
+		B1B00171 /* FamilyViewers.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00171; };
+		B1E00170 /* FamilyViewersViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E00170; };
+		B1E00171 /* SoloSetupViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E00171; };
+		B1E00172 /* SoloHomeViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E00172; };
+		B1F00170 /* FamilyViewersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00170; };
+		B1F00171 /* SoloSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00171; };
+		B1F00172 /* SoloHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00172; };
+		B1F00173 /* SoloScheduleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00173; };
+		B3U00170 /* AppHomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00170; };
+		B3U00171 /* SoloFamilyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00171; };
+		B3U00172 /* FamilyViewersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00172; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -225,6 +246,9 @@
 		F1B00006 /* DailyOKAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyOKAlert.swift; sourceTree = "<group>"; };
 		F1B00200 /* CareNote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CareNote.swift; sourceTree = "<group>"; };
 		F1B00007 /* DailyOKError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyOKError.swift; sourceTree = "<group>"; };
+		F1B00020 /* UrgentRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UrgentRequest.swift; sourceTree = "<group>"; };
+		F1B00023 /* CheckInPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckInPrompt.swift; sourceTree = "<group>"; };
+		F1B00024 /* OnDemandCheckInResult.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnDemandCheckInResult.swift; sourceTree = "<group>"; };
 		/* Services */
 		F1C00001 /* AnalyticsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalyticsService.swift; sourceTree = "<group>"; };
 		F1C00002 /* AuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthService.swift; sourceTree = "<group>"; };
@@ -265,6 +289,7 @@
 		F1F00005 /* CheckInReportGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckInReportGenerator.swift; sourceTree = "<group>"; };
 		F1F00006 /* CheckInTrendChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckInTrendChartView.swift; sourceTree = "<group>"; };
 		F1F00007 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
+		F1F00230 /* UnreachedPromptAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnreachedPromptAlert.swift; sourceTree = "<group>"; };
 		F1F00202 /* CareNotesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CareNotesView.swift; sourceTree = "<group>"; };
 		F1F00008 /* FamilyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyView.swift; sourceTree = "<group>"; };
 		F1F00009 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
@@ -272,6 +297,7 @@
 		F1F00010 /* ReceiverSetupGuideView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiverSetupGuideView.swift; sourceTree = "<group>"; };
 		F1F0000B /* ReceiverHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiverHomeView.swift; sourceTree = "<group>"; };
 		F1F00203 /* HealthSharingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthSharingView.swift; sourceTree = "<group>"; };
+		F1F00204 /* UrgentHelpView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UrgentHelpView.swift; sourceTree = "<group>"; };
 		F1F0000C /* NotificationPermissionBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationPermissionBanner.swift; sourceTree = "<group>"; };
 		F1F0000D /* ReceiverSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiverSettingsView.swift; sourceTree = "<group>"; };
 		F1F0000E /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -353,6 +379,9 @@
 		F3U00013 /* AuthViewModelSignOutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthViewModelSignOutTests.swift; sourceTree = "<group>"; };
 		F3U00014 /* OfflineSessionRestoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineSessionRestoreTests.swift; sourceTree = "<group>"; };
 		F3U00015 /* OnboardingViewModelFamilyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingViewModelFamilyTests.swift; sourceTree = "<group>"; };
+		F3U00016 /* UrgentRequestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UrgentRequestTests.swift; sourceTree = "<group>"; };
+		F3U00023 /* CheckInPromptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckInPromptTests.swift; sourceTree = "<group>"; };
+		F3U00024 /* OnDemandCheckInResultTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnDemandCheckInResultTests.swift; sourceTree = "<group>"; };
 		/* Widget extension */
 		F5F00001 /* DailyOKWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyOKWidgetBundle.swift; sourceTree = "<group>"; };
 		F5F00002 /* CheckInWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckInWidget.swift; sourceTree = "<group>"; };
@@ -389,6 +418,19 @@
 		F7F00003 /* DailyOKNotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DailyOKNotificationService.entitlements; sourceTree = "<group>"; };
 		F7F00004 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		F7P00001 /* DailyOKNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DailyOKNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F1A00017 /* AppHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppHome.swift; sourceTree = "<group>"; };
+		F1B00170 /* FamilyMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyMode.swift; sourceTree = "<group>"; };
+		F1B00171 /* FamilyViewers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyViewers.swift; sourceTree = "<group>"; };
+		F1E00170 /* FamilyViewersViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyViewersViewModel.swift; sourceTree = "<group>"; };
+		F1E00171 /* SoloSetupViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoloSetupViewModel.swift; sourceTree = "<group>"; };
+		F1E00172 /* SoloHomeViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoloHomeViewModel.swift; sourceTree = "<group>"; };
+		F1F00170 /* FamilyViewersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyViewersView.swift; sourceTree = "<group>"; };
+		F1F00171 /* SoloSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoloSetupView.swift; sourceTree = "<group>"; };
+		F1F00172 /* SoloHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoloHomeView.swift; sourceTree = "<group>"; };
+		F1F00173 /* SoloScheduleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoloScheduleView.swift; sourceTree = "<group>"; };
+		F3U00170 /* AppHomeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppHomeTests.swift; sourceTree = "<group>"; };
+		F3U00171 /* SoloFamilyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoloFamilyTests.swift; sourceTree = "<group>"; };
+		F3U00172 /* FamilyViewersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyViewersTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXContainerItemProxy section */
@@ -700,6 +742,7 @@
 				F1A00002 /* AppDelegate.swift */,
 				F1A00003 /* AppState.swift */,
 				F1A00004 /* ContentView.swift */,
+				F1A00017 /* AppHome.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -715,6 +758,11 @@
 				F1B00006 /* DailyOKAlert.swift */,
 				F1B00200 /* CareNote.swift */,
 				F1B00007 /* DailyOKError.swift */,
+				F1B00020 /* UrgentRequest.swift */,
+				F1B00171 /* FamilyViewers.swift */,
+				F1B00170 /* FamilyMode.swift */,
+				F1B00023 /* CheckInPrompt.swift */,
+				F1B00024 /* OnDemandCheckInResult.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -772,6 +820,9 @@
 				F1E00002 /* DashboardViewModel.swift */,
 				F1E00003 /* OnboardingViewModel.swift */,
 				F1E00004 /* ReceiverViewModel.swift */,
+				F1E00172 /* SoloHomeViewModel.swift */,
+				F1E00171 /* SoloSetupViewModel.swift */,
+				F1E00170 /* FamilyViewersViewModel.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -814,6 +865,7 @@
 				F1F0001C /* ContactQuickActions.swift */,
 				F1F0001D /* SegmentedCodeField.swift */,
 				F1F00030 /* InviteMessageComposer.swift */,
+				F1F00170 /* FamilyViewersView.swift */,
 			);
 			path = Components;
 			sourceTree = "<group>";
@@ -825,6 +877,7 @@
 				F1F00003 /* ReceiverOnboardingView.swift */,
 				F1F00011 /* PairingCodeEntryView.swift */,
 				F1F0C001 /* GetStartedChoiceView.swift */,
+				F1F00171 /* SoloSetupView.swift */,
 				F1F00099 /* FirstReceiverWalkthroughView.swift */,
 				F1F00100 /* WatchSetupGuideView.swift */,
 			);
@@ -838,6 +891,7 @@
 				F1F00005 /* CheckInReportGenerator.swift */,
 				F1F00006 /* CheckInTrendChartView.swift */,
 				F1F00007 /* DashboardView.swift */,
+				F1F00230 /* UnreachedPromptAlert.swift */,
 				F1F00202 /* CareNotesView.swift */,
 				F1F00008 /* FamilyView.swift */,
 				F1F00009 /* HistoryView.swift */,
@@ -852,6 +906,8 @@
 			children = (
 				F1F0000B /* ReceiverHomeView.swift */,
 				F1F00203 /* HealthSharingView.swift */,
+				F1F00204 /* UrgentHelpView.swift */,
+				F1F00172 /* SoloHomeView.swift */,
 			);
 			path = Receiver;
 			sourceTree = "<group>";
@@ -861,6 +917,7 @@
 			children = (
 				F1F0000C /* NotificationPermissionBanner.swift */,
 				F1F0000D /* ReceiverSettingsView.swift */,
+				F1F00173 /* SoloScheduleView.swift */,
 				F1F0000E /* SettingsView.swift */,
 				F1F00200 /* CaregiverDigestView.swift */,
 			);
@@ -898,6 +955,12 @@
 				F3U00013 /* AuthViewModelSignOutTests.swift */,
 				F3U00014 /* OfflineSessionRestoreTests.swift */,
 				F3U00015 /* OnboardingViewModelFamilyTests.swift */,
+				F3U00016 /* UrgentRequestTests.swift */,
+				F3U00172 /* FamilyViewersTests.swift */,
+				F3U00171 /* SoloFamilyTests.swift */,
+				F3U00170 /* AppHomeTests.swift */,
+				F3U00023 /* CheckInPromptTests.swift */,
+				F3U00024 /* OnDemandCheckInResultTests.swift */,
 			);
 			path = DailyOKTests;
 			sourceTree = "<group>";
@@ -1107,6 +1170,7 @@
 				B1A00002 /* AppDelegate.swift in Sources */,
 				B1A00003 /* AppState.swift in Sources */,
 				B1A00004 /* ContentView.swift in Sources */,
+				B1A00017 /* AppHome.swift in Sources */,
 				B1B00001 /* CheckIn.swift in Sources */,
 				B1B00002 /* Family.swift in Sources */,
 				B1B00003 /* OfflineCheckIn.swift in Sources */,
@@ -1115,6 +1179,11 @@
 				B1B00006 /* DailyOKAlert.swift in Sources */,
 				B1B00200 /* CareNote.swift in Sources */,
 				B1B00007 /* DailyOKError.swift in Sources */,
+				B1B00020 /* UrgentRequest.swift in Sources */,
+				B1B00171 /* FamilyViewers.swift in Sources */,
+				B1B00170 /* FamilyMode.swift in Sources */,
+				B1B00023 /* CheckInPrompt.swift in Sources */,
+				B1B00024 /* OnDemandCheckInResult.swift in Sources */,
 				B1C00001 /* AnalyticsService.swift in Sources */,
 				B1C00002 /* AuthService.swift in Sources */,
 				B1C00003 /* CheckInService.swift in Sources */,
@@ -1133,17 +1202,22 @@
 				B1E00002 /* DashboardViewModel.swift in Sources */,
 				B1E00003 /* OnboardingViewModel.swift in Sources */,
 				B1E00004 /* ReceiverViewModel.swift in Sources */,
+				B1E00172 /* SoloHomeViewModel.swift in Sources */,
+				B1E00171 /* SoloSetupViewModel.swift in Sources */,
+				B1E00170 /* FamilyViewersViewModel.swift in Sources */,
 				B1F00001 /* AuthView.swift in Sources */,
 				B1F00002 /* OnboardingView.swift in Sources */,
 				B1F00003 /* ReceiverOnboardingView.swift in Sources */,
 				B1F00011 /* PairingCodeEntryView.swift in Sources */,
 				B1F0C001 /* GetStartedChoiceView.swift in Sources */,
+				B1F00171 /* SoloSetupView.swift in Sources */,
 				B1F00099 /* FirstReceiverWalkthroughView.swift in Sources */,
 				B1F00100 /* WatchSetupGuideView.swift in Sources */,
 				B1F00004 /* CalendarHeatmapView.swift in Sources */,
 				B1F00005 /* CheckInReportGenerator.swift in Sources */,
 				B1F00006 /* CheckInTrendChartView.swift in Sources */,
 				B1F00007 /* DashboardView.swift in Sources */,
+				B1F00230 /* UnreachedPromptAlert.swift in Sources */,
 				B1F00202 /* CareNotesView.swift in Sources */,
 				B1F00008 /* FamilyView.swift in Sources */,
 				B1F00009 /* HistoryView.swift in Sources */,
@@ -1151,8 +1225,11 @@
 				B1F00010 /* ReceiverSetupGuideView.swift in Sources */,
 				B1F0000B /* ReceiverHomeView.swift in Sources */,
 				B1F00203 /* HealthSharingView.swift in Sources */,
+				B1F00204 /* UrgentHelpView.swift in Sources */,
+				B1F00172 /* SoloHomeView.swift in Sources */,
 				B1F0000C /* NotificationPermissionBanner.swift in Sources */,
 				B1F0000D /* ReceiverSettingsView.swift in Sources */,
+				B1F00173 /* SoloScheduleView.swift in Sources */,
 				B1F0000E /* SettingsView.swift in Sources */,
 				B1F00200 /* CaregiverDigestView.swift in Sources */,
 				B1F0000F /* ViewerTabView.swift in Sources */,
@@ -1182,6 +1259,7 @@
 				B1F0001C /* ContactQuickActions.swift in Sources */,
 				B1F0001D /* SegmentedCodeField.swift in Sources */,
 				B1F00030 /* InviteMessageComposer.swift in Sources */,
+				B1F00170 /* FamilyViewersView.swift in Sources */,
 				B1S00001 /* SharedAppGroup.swift in Sources */,
 				B1S00002 /* SharedCheckInState.swift in Sources */,
 				B1S00003 /* SharedCheckInClient.swift in Sources */,
@@ -1233,6 +1311,12 @@
 				B3U00013 /* AuthViewModelSignOutTests.swift in Sources */,
 				B3U00014 /* OfflineSessionRestoreTests.swift in Sources */,
 				B3U00015 /* OnboardingViewModelFamilyTests.swift in Sources */,
+				B3U00016 /* UrgentRequestTests.swift in Sources */,
+				B3U00172 /* FamilyViewersTests.swift in Sources */,
+				B3U00171 /* SoloFamilyTests.swift in Sources */,
+				B3U00170 /* AppHomeTests.swift in Sources */,
+				B3U00023 /* CheckInPromptTests.swift in Sources */,
+				B3U00024 /* OnDemandCheckInResultTests.swift in Sources */,
 				B3U00012 /* CheckInServiceTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

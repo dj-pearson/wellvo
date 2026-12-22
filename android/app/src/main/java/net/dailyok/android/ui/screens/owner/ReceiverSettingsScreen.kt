@@ -45,10 +45,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import net.dailyok.android.R
 import net.dailyok.android.data.models.DaySchedule
 import net.dailyok.android.data.models.ReceiverMode
 import net.dailyok.android.data.models.ScheduleType
@@ -66,6 +68,7 @@ fun ReceiverSettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val settings by viewModel.settings.collectAsState()
+    val unreachedPrompt by viewModel.unreachedPrompt.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
     val isSendingManual by viewModel.isSendingManual.collectAsState()
@@ -111,6 +114,8 @@ fun ReceiverSettingsScreen(
             viewModel.clearSuccessMessage()
         }
     }
+
+    unreachedPrompt?.let { UnreachedPromptDialog(it, onDismiss = viewModel::dismissUnreachedPrompt) }
 
     Box(modifier = modifier.fillMaxSize()) {
         net.dailyok.android.ui.components.AmbientBackground(
@@ -185,7 +190,7 @@ fun ReceiverSettingsScreen(
                     )
 
                     OutlinedButton(
-                        onClick = { viewModel.sendManualCheckIn() },
+                        onClick = { viewModel.sendManualCheckIn(receiverName) },
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !isSendingManual
                     ) {

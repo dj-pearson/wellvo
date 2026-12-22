@@ -2,6 +2,43 @@ import SwiftUI
 import os
 import Supabase
 
+/// What the "I need help" path calls outside the view model, as a seam so tests
+/// can drive every outcome without a session or a network.
+struct UrgentRequestDependencies {
+    var resolveFamilyId: @MainActor () async throws -> UUID?
+    var send: @MainActor (_ familyId: UUID, _ kind: UrgentRequestKind, _ slotKey: String?) async throws -> UrgentSendResult
+    /// Runs only once somebody has been told.
+    var recordSent: @MainActor () async -> Void
+    var isOnline: @MainActor () -> Bool
+
+    @MainActor
+    static var live: UrgentRequestDependencies {
+        UrgentRequestDependencies(
+            resolveFamilyId: {
+                if let snapshot = SharedCheckInStore.load(), let id = UUID(uuidString: snapshot.familyId) {
+                    return id
+                }
+                let deadline = Date().addingTimeInterval(CheckInService.urgentSendBudget)
+                return try await NetworkRetry.withDeadline(deadline) {
+                    try await FamilyService.shared.getFamily()?.id
+                }
+            },
+            send: { familyId, kind, slotKey in
+                // Offline, one quick try is enough: the monitor may be wrong,
+                // but waiting on backoff only delays "call someone".
+                try await CheckInService.shared.sendUrgentResponse(
+                    familyId: familyId,
+                    responseType: kind.responseType,
+                    slotKey: slotKey,
+                    maxAttempts: OfflineCheckInService.shared.isOnline ? 3 : 1
+                )
+            },
+            recordSent: { await ReceiverCheckInAftermath.record(at: Date()) },
+            isOnline: { OfflineCheckInService.shared.isOnline }
+        )
+    }
+}
+
 @MainActor
 final class ReceiverViewModel: ObservableObject {
     @Published var hasCheckedInToday = false
@@ -38,6 +75,12 @@ final class ReceiverViewModel: ObservableObject {
     @Published var isSnoozing = false
     /// Set after a successful snooze so the UI can confirm ("Snoozed for 15 min").
     @Published var snoozeConfirmation: String?
+    /// The request an "I'm OK" would still answer, as last read. Kept so that
+    /// losing the connection doesn't hide the button again.
+    private(set) var openRequest: CheckInRequest?
+    /// Counts answers given or undone here. A load that began before the latest
+    /// one read the server too early to say anything about it.
+    private var answersGiven = 0
     /// Mood the receiver picked after checking in (optional, post-check-in).
     @Published var selectedMood: Mood?
     /// While set (and in the future), the just-recorded check-in can still be
@@ -45,6 +88,16 @@ final class ReceiverViewModel: ObservableObject {
     @Published var undoableUntil: Date?
     /// True while an undo network call is in flight.
     @Published var isUndoing = false
+
+    /// Where the receiver's "I need help" / "Call me" request stands.
+    @Published var urgentState: UrgentRequestState = .idle
+    /// Who to phone if that request does not get through.
+    @Published var urgentContact: UrgentContact?
+    private var urgentSentAt: Date?
+    /// How long "sent" may stay up before the choices come back.
+    static let urgentSentDisplaySeconds: TimeInterval = 10 * 60
+    /// Overridden by tests; nil means the live services.
+    var urgentDependencies: UrgentRequestDependencies?
 
     /// Minutes a snooze defers the request, and the server-side snooze cap.
     static let snoozeMinutes = 15
@@ -69,9 +122,25 @@ final class ReceiverViewModel: ObservableObject {
     /// check-in: enabled in settings, an online check-in row exists to attach to,
     /// and no mood has been recorded yet.
     var shouldPromptForMood: Bool {
-        guard receiverSettings?.moodTrackingEnabled == true else { return false }
-        guard let checkIn = lastCheckIn, checkIn.mood == nil else { return false }
+        guard !checkInSavedOffline, receiverSettings?.moodTrackingEnabled == true else { return false }
+        guard let checkIn = lastCheckIn, checkIn.mood == nil, !lastResponseWasUrgent else { return false }
         return selectedMood == nil
+    }
+
+    /// Today's latest response asked for help or a call. The server stores that
+    /// row even when nobody could be reached, so the home screen must not read it
+    /// as "you're all set, your family has been notified". An I'm OK saved offline
+    /// is newer than `lastCheckIn`, so it wins.
+    var lastResponseWasUrgent: Bool {
+        guard !checkInSavedOffline, let type = lastCheckIn?.responseType else { return false }
+        return type != .ok
+    }
+
+    /// Undo is for an accidental I'm OK. The server undoes the newest response,
+    /// so after a request for help it would delete the family's alert and pause
+    /// escalation without telling them.
+    var canUndo: Bool {
+        undoableUntil != nil && !lastResponseWasUrgent
     }
 
     /// Coalesce reload triggers. `loadStatus` is invoked from `.task`,
@@ -90,14 +159,19 @@ final class ReceiverViewModel: ObservableObject {
         // loadStatus() would return the cached completed task instantly — the
         // receiver's status would stop refreshing. The task clears itself.
         let task = Task { [weak self] in
-            await self?.performLoadStatus()
-            self?.loadTask = nil
+            guard let self else { return }
+            var answersBefore: Int
+            repeat {
+                answersBefore = self.answersGiven
+                await self.performLoadStatus(answersBefore: answersBefore)
+            } while answersBefore != self.answersGiven
+            self.loadTask = nil
         }
         loadTask = task
         await task.value
     }
 
-    private func performLoadStatus() async {
+    private func performLoadStatus(answersBefore: Int) async {
         guard let family = try? await FamilyService.shared.getFamily() else {
             // Offline (or the lookup failed): keep the check-in button working.
             // Without a familyId, performCheckIn returned silently — the button
@@ -108,6 +182,8 @@ final class ReceiverViewModel: ObservableObject {
         familyId = family.id
 
         guard let session = try? await SupabaseService.shared.client.auth.session else { return }
+        let receiverId = session.user.id
+        Task { await refreshUrgentContact(receiverId: receiverId, familyId: family.id) }
 
         struct TimezoneOnly: Decodable { let timezone: String? }
         let tzRow: TimezoneOnly? = try? await SupabaseService.shared.client
@@ -145,16 +221,18 @@ final class ReceiverViewModel: ObservableObject {
             return
         }
         Log.receiver.debug("loadStatus tz=\(tzRow?.timezone ?? "nil", privacy: .public) hasCheckedInToday=\(todayCheckIn != nil, privacy: .public)")
-        lastCheckIn = todayCheckIn
-        // A queued offline check-in that hasn't synced yet still counts on this
-        // phone — the receiver did tap, and the queue will deliver it.
-        checkInSavedOffline = todayCheckIn == nil
-            && hasQueuedCheckInToday(familyId: family.id, receiverId: session.user.id)
-        hasCheckedInToday = (todayCheckIn != nil) || checkInSavedOffline
-        if hasCheckedInToday {
-            clearStaleMessages()
+        let requests = await recentRequests(receiverId: session.user.id, familyId: family.id)
+        // They tapped while this was loading: loadStatus() starts over.
+        guard answersBefore == answersGiven else { return }
+        updateCheckedIn(
+            today: todayCheckIn,
+            queuedAt: offlineService.latestUnsyncedCheckInToday(familyId: family.id, receiverId: session.user.id),
+            requests: requests
+        )
+        if hasCheckedInToday, requests != nil {
             // Answered here, on the widget, the watch or Siri: clear the
-            // "please check in" banners still sitting on the Lock Screen.
+            // "please check in" banners still sitting on the Lock Screen. Not when
+            // the requests couldn't be read: one may be for a later window.
             await ReceiverCheckInAftermath.removeDeliveredCheckInRequests()
         }
         // Keep the Undo affordance alive across reloads/foregrounds within the
@@ -172,7 +250,7 @@ final class ReceiverViewModel: ObservableObject {
         }
         // A fresh load reflects server truth — clear any locally-picked mood so
         // the prompt reappears only if today's row genuinely has no mood yet.
-        selectedMood = todayCheckIn?.mood
+        selectedMood = checkInSavedOffline ? nil : todayCheckIn?.mood
 
         await loadReceiverSettings(userId: session.user.id, familyId: family.id)
 
@@ -197,20 +275,6 @@ final class ReceiverViewModel: ObservableObject {
                 isoTimestamps: isoTimestamps, expectedPerDay: expectedPerDay, calendar: cal)
             consistencyPercent = Streaks.consistencyPercent(
                 isoTimestamps: isoTimestamps, expectedPerDay: expectedPerDay, windowDays: 7, calendar: cal)
-        }
-
-        // Surface whether the family is currently waiting on a response, but only
-        // when the receiver hasn't already checked in today.
-        if hasCheckedInToday {
-            hasPendingRequest = false
-        } else {
-            await loadPendingRequest(receiverId: session.user.id, familyId: family.id)
-        }
-
-        // Clear any stale "Snoozed for N minutes" confirmation once the receiver
-        // has checked in or there's no longer a pending request to snooze.
-        if hasCheckedInToday || !hasPendingRequest {
-            snoozeConfirmation = nil
         }
 
         // (Re)schedule or clear the local fallback reminder safety net.
@@ -241,23 +305,53 @@ final class ReceiverViewModel: ObservableObject {
               let cachedFamily = UUID(uuidString: snapshot.familyId),
               let cachedReceiver = UUID(uuidString: snapshot.receiverId) else { return }
         familyId = cachedFamily
+        if urgentContact == nil { urgentContact = UrgentContactStore.load(for: cachedReceiver) }
         // Recomputed every time, never only set: this object outlives scene
         // phases, so an offline receiver who checked in yesterday must be
         // offered the button again after midnight.
-        let queued = hasQueuedCheckInToday(familyId: cachedFamily, receiverId: cachedReceiver)
-        let lastIsToday = lastCheckIn.map { Calendar.current.isDateInToday($0.checkedInAt) } ?? false
-        hasCheckedInToday = snapshot.isCheckedIn() || queued || lastIsToday
-        checkInSavedOffline = queued && !lastIsToday
-        if hasCheckedInToday { clearStaleMessages() }
+        updateCheckedIn(
+            today: lastCheckIn.flatMap { Calendar.current.isDateInToday($0.checkedInAt) ? $0 : nil },
+            sharedAt: snapshot.isCheckedIn() ? snapshot.lastCheckInAt : nil,
+            queuedAt: offlineService.latestUnsyncedCheckInToday(familyId: cachedFamily, receiverId: cachedReceiver),
+            requests: nil
+        )
         if nextCheckInTime == nil || (nextCheckInTime ?? .distantPast) < Date() {
             nextCheckInTime = snapshot.nextCheckInAt
         }
     }
 
-    /// Whether an unsynced check-in from today, for this receiver and family,
-    /// is waiting in the offline queue.
-    private func hasQueuedCheckInToday(familyId: UUID, receiverId: UUID) -> Bool {
-        offlineService.hasUnsyncedCheckInToday(familyId: familyId, receiverId: receiverId)
+    /// Decide between the "I'm OK" button and "you're all set", and whether to
+    /// say the family is waiting.
+    /// - Parameters:
+    ///   - today: today's latest check-in on the server.
+    ///   - sharedAt: today's check-in as the widget, Siri or the watch recorded it.
+    ///   - queuedAt: today's latest check-in still waiting on this phone. It
+    ///     counts: the receiver did tap, and the queue will deliver it.
+    ///   - requests: nil when they could not be read, which keeps the open one known.
+    func updateCheckedIn(today: CheckIn?, sharedAt: Date? = nil, queuedAt: Date?, requests: [CheckInRequest]?) {
+        let prompt = CheckInPrompt(
+            requests: requests ?? openRequest.map { [$0] } ?? [],
+            answeredAt: [today?.checkedInAt, sharedAt, queuedAt].compactMap { $0 }.max()
+        )
+        lastCheckIn = today
+        openRequest = prompt.openRequest
+        hasCheckedInToday = prompt.isAnswered
+        checkInSavedOffline = prompt.isAnswered
+            && (queuedAt ?? .distantPast) > (today?.checkedInAt ?? .distantPast)
+        if hasCheckedInToday { clearStaleMessages() }
+
+        // A request the receiver just snoozed is still `pending` server-side
+        // (escalation merely deferred), so don't re-surface the "family is
+        // waiting" banner until the snooze window elapses. A missed window still
+        // needs an answer, but there is nothing left to snooze.
+        let pending = openRequest.flatMap { $0.status == .pending ? $0 : nil }
+        let active = Self.isActivelyPending(pending)
+        hasPendingRequest = active
+        pendingRequestId = active ? pending?.id : nil
+        // Receiver can snooze while a request is actively pending and the server
+        // cap hasn't been hit (nil count = older backend = allow).
+        canSnooze = active && (pending?.snoozeCount ?? 0) < Self.maxSnoozes
+        if !active { snoozeConfirmation = nil }
     }
 
     /// A check-in has landed (here or elsewhere): an earlier failed tap's error
@@ -267,27 +361,18 @@ final class ReceiverViewModel: ObservableObject {
         actionMessage = nil
     }
 
-    private func loadPendingRequest(receiverId: UUID, familyId: UUID) async {
-        let requests: [CheckInRequest]? = try? await SupabaseService.shared.client
+    /// The newest requests an "I'm OK" could answer; nil when they can't be read.
+    private func recentRequests(receiverId: UUID, familyId: UUID) async -> [CheckInRequest]? {
+        try? await SupabaseService.shared.client
             .from("checkin_requests")
             .select()
             .eq("receiver_id", value: receiverId.uuidString)
             .eq("family_id", value: familyId.uuidString)
-            .eq("status", value: "pending")
-            .limit(1)
+            .in("status", values: ["pending", "missed"])
+            .order("created_at", ascending: false)
+            .limit(20)
             .execute()
             .value
-        let pending = requests?.first
-        // A request the receiver just snoozed is still `pending` server-side
-        // (escalation merely deferred), so don't re-surface the "family is
-        // waiting" banner until the snooze window elapses — otherwise we'd
-        // contradict the just-shown "Snoozed for N minutes" confirmation.
-        let active = Self.isActivelyPending(pending)
-        hasPendingRequest = active
-        pendingRequestId = active ? pending?.id : nil
-        // Receiver can snooze while a request is actively pending and the server
-        // cap hasn't been hit (nil count = older backend = allow).
-        canSnooze = active && (pending?.snoozeCount ?? 0) < Self.maxSnoozes
     }
 
     /// Whether a fetched pending request should be surfaced as *actively*
@@ -314,6 +399,7 @@ final class ReceiverViewModel: ObservableObject {
             let updated = try await CheckInService.shared.snoozeCheckIn(
                 requestId: requestId, minutes: Self.snoozeMinutes
             )
+            openRequest = updated
             canSnooze = (updated.snoozeCount ?? Self.maxSnoozes) < Self.maxSnoozes
             snoozeConfirmation = "Snoozed for \(Self.snoozeMinutes) minutes."
             await PushNotificationService.shared.scheduleLocalCheckinFallback(
@@ -469,6 +555,22 @@ final class ReceiverViewModel: ObservableObject {
         return best?.time
     }
 
+    /// The window an answer given now is for. An open request from today names it,
+    /// as when answering from the notification: the closest window could be the
+    /// next one, and the server would then never ask for that one.
+    nonisolated static func answeredSlotKey(
+        settings: ReceiverSettings?,
+        openRequest: CheckInRequest?,
+        now: Date = Date()
+    ) -> String? {
+        let calendar = Calendar.forTimezone(settings?.timezone)
+        if let openRequest, let slotKey = openRequest.slotKey,
+           calendar.isDate(openRequest.createdAt, inSameDayAs: now) {
+            return slotKey
+        }
+        return settings.flatMap { currentSlotKey(for: $0, now: now, calendar: calendar) }
+    }
+
     /// If `date` falls inside the receiver's quiet hours, defer it to the end of
     /// quiet hours so a reminder isn't scheduled during a do-not-disturb window.
     nonisolated private static func deferPastQuietHours(
@@ -610,7 +712,7 @@ final class ReceiverViewModel: ObservableObject {
         // Tag the check-in with the window it satisfies so a receiver with
         // multiple windows/day (US-IOS048) doesn't collapse to one row. nil for
         // single-window receivers preserves legacy one-per-day dedup.
-        let slotKey = receiverSettings.flatMap { Self.currentSlotKey(for: $0) }
+        let slotKey = Self.answeredSlotKey(settings: receiverSettings, openRequest: openRequest)
 
         do {
             let checkIn = try await offlineService.performCheckIn(
@@ -620,16 +722,21 @@ final class ReceiverViewModel: ObservableObject {
                 slotKey: slotKey
             )
 
+            answersGiven += 1
             hasCheckedInToday = true
             hasPendingRequest = false
             selectedMood = nil
             actionMessage = nil
             if let checkIn {
                 lastCheckIn = checkIn
+                openRequest = nil
                 checkInSavedOffline = false
+                // They are OK now: stop showing an earlier request as unsent,
+                // unless the server answered with that request's own row.
+                if case .notSent = urgentState, !lastResponseWasUrgent { urgentState = .idle }
                 // Open the undo grace window for an accidental tap — only for a
                 // check-in the server has; a queued one has no row to undo.
-                startUndoWindow()
+                startUndoWindow(checkedInAt: checkIn.checkedInAt)
                 Task { await AnalyticsService.shared.track(.checkIn) }
             } else {
                 // Offline: saved on the phone, sent when back online. Not an
@@ -639,6 +746,7 @@ final class ReceiverViewModel: ObservableObject {
             await ReceiverCheckInAftermath.record(at: checkIn?.checkedInAt ?? Date())
         } catch is NetworkError {
             // The request failed for lack of connectivity and was queued.
+            answersGiven += 1
             hasCheckedInToday = true
             hasPendingRequest = false
             markSavedOffline()
@@ -653,6 +761,79 @@ final class ReceiverViewModel: ObservableObject {
         isCheckingIn = false
     }
 
+    // MARK: - I need help / Call me
+
+    /// Ask the family for help or a call, whether or not today's check-in is
+    /// done. Ends in `.sent` only when the server says someone was told;
+    /// everything else is `.notSent`, and nothing is queued for later.
+    func sendUrgentRequest(_ kind: UrgentRequestKind) async {
+        if case .sending = urgentState { return }
+        urgentState = .sending(kind)
+        let deps = urgentDependencies ?? .live
+
+        do {
+            var knownFamilyId = familyId
+            if knownFamilyId == nil { knownFamilyId = try await deps.resolveFamilyId() }
+            guard let target = knownFamilyId else {
+                urgentState = .notSent(kind, deps.isOnline() ? .failed : .offline)
+                return
+            }
+            let slotKey = Self.answeredSlotKey(settings: receiverSettings, openRequest: openRequest)
+            let result = try await deps.send(target, kind, slotKey)
+
+            guard result.alerted == true else {
+                urgentState = .notSent(kind, result.alerted == false ? .nobodyReached : .unconfirmed)
+                return
+            }
+            urgentState = .sent(kind)
+            urgentSentAt = Date()
+            hasPendingRequest = false
+            answersGiven += 1
+            openRequest = nil
+            if let checkIn = result.checkIn {
+                lastCheckIn = checkIn
+                hasCheckedInToday = true
+                checkInSavedOffline = false
+                selectedMood = nil
+                clearStaleMessages()
+            }
+            await deps.recordSent()
+        } catch {
+            Log.receiver.error("Urgent request not sent: \(error.localizedDescription, privacy: .public)")
+            urgentState = .notSent(kind, UrgentRequestFailure(error: error, isOnline: deps.isOnline()))
+        }
+    }
+
+    /// Back to the choices. Ignored mid-send, so a request in flight always
+    /// reports how it ended.
+    func resetUrgentRequest() {
+        if case .sending = urgentState { return }
+        urgentState = .idle
+    }
+
+    /// Drop a "sent" result that no longer answers what the receiver is asking
+    /// now, so an earlier request is never mistaken for a new one. Results that
+    /// were not sent stay.
+    func clearSentRequest(olderThan age: TimeInterval = 0, now: Date = Date()) {
+        guard case .sent = urgentState else { return }
+        if let urgentSentAt, now.timeIntervalSince(urgentSentAt) < age { return }
+        urgentState = .idle
+    }
+
+    /// Keep a number to call, saved on the phone for when there is no data.
+    private func refreshUrgentContact(receiverId: UUID, familyId: UUID) async {
+        if urgentContact == nil { urgentContact = UrgentContactStore.load(for: receiverId) }
+        // A failed lookup keeps the saved number.
+        guard let members = try? await FamilyService.shared.getFamilyMembers(familyId: familyId) else { return }
+        let contact = UrgentContact.choose(from: members, excluding: receiverId)
+        urgentContact = contact
+        if let contact {
+            UrgentContactStore.save(contact, for: receiverId)
+        } else {
+            UrgentContactStore.remove(for: receiverId)
+        }
+    }
+
     private func markSavedOffline() {
         checkInSavedOffline = true
         isOffline = true
@@ -663,8 +844,15 @@ final class ReceiverViewModel: ObservableObject {
 
     /// Open the post-check-in undo window and auto-close it when the grace
     /// period lapses so the button can't linger past the server-side limit.
-    private func startUndoWindow() {
-        openUndoWindow(deadline: Date().addingTimeInterval(Self.undoGraceSeconds))
+    /// The server may answer with an earlier check-in of the day, which it would
+    /// refuse to undo by now.
+    private func startUndoWindow(checkedInAt: Date) {
+        let deadline = checkedInAt.addingTimeInterval(Self.undoGraceSeconds)
+        if deadline > Date() {
+            openUndoWindow(deadline: deadline)
+        } else {
+            undoableUntil = nil
+        }
     }
 
     /// Open (or re-open) the undo window to a specific deadline and schedule it to
@@ -686,12 +874,13 @@ final class ReceiverViewModel: ObservableObject {
     /// re-opens any requests it closed, and returns the UI to the pre-check-in
     /// state. No-op once the grace window has lapsed.
     func undoCheckIn() async {
-        guard let familyId, let until = undoableUntil, until > Date(), !isUndoing else { return }
+        guard canUndo, let familyId, let until = undoableUntil, until > Date(), !isUndoing else { return }
         isUndoing = true
         defer { isUndoing = false }
         do {
             try await CheckInService.shared.undoLastCheckIn(familyId: familyId)
             // Roll the UI back to "not yet checked in".
+            answersGiven += 1
             hasCheckedInToday = false
             lastCheckIn = nil
             selectedMood = nil

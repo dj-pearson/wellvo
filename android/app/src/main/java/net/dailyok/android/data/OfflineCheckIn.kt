@@ -19,7 +19,10 @@ data class OfflineCheckIn(
     val source: String,
     @ColumnInfo(name = "created_at")
     val createdAt: Long,
-    val synced: Boolean = false
+    val synced: Boolean = false,
+    /** Scheduled window this answers ("08:00"); null means the whole day. */
+    @ColumnInfo(name = "slot_key")
+    val slotKey: String? = null
 )
 
 @Dao
@@ -27,7 +30,7 @@ interface OfflineCheckInDao {
     @Insert
     suspend fun insert(checkIn: OfflineCheckIn)
 
-    @Query("SELECT * FROM offline_checkins WHERE synced = 0")
+    @Query("SELECT * FROM offline_checkins WHERE synced = 0 ORDER BY created_at")
     suspend fun getUnsynced(): List<OfflineCheckIn>
 
     @Query("UPDATE offline_checkins SET synced = 1 WHERE id = :id")

@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import net.dailyok.android.ui.screens.receiver.ReceiverHomeScreen
 import net.dailyok.android.viewmodels.ReceiverUiState
@@ -19,7 +20,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = android.app.Application::class)
 class ReceiverHomeScreenTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val componentActivityRule = ComponentActivityRule()
+
+    @get:Rule(order = 1)
     val composeTestRule = createComposeRule()
 
     private fun createViewModel(
@@ -44,10 +48,25 @@ class ReceiverHomeScreenTest {
         )
 
         composeTestRule.setContent {
-            ReceiverHomeScreen(viewModel = viewModel)
+            ReceiverHomeScreen(
+                viewModel = viewModel,
+                authViewModel = mockk(relaxed = true)
+            )
         }
 
         composeTestRule.onNodeWithText("I'm OK").assertIsDisplayed()
+    }
+
+    @Test
+    fun `opening the screen reloads today's state`() {
+        val viewModel = createViewModel()
+
+        composeTestRule.setContent {
+            ReceiverHomeScreen(viewModel = viewModel, authViewModel = mockk(relaxed = true))
+        }
+        composeTestRule.waitForIdle()
+
+        verify { viewModel.refresh() }
     }
 
     @Test
@@ -61,7 +80,10 @@ class ReceiverHomeScreenTest {
         )
 
         composeTestRule.setContent {
-            ReceiverHomeScreen(viewModel = viewModel)
+            ReceiverHomeScreen(
+                viewModel = viewModel,
+                authViewModel = mockk(relaxed = true)
+            )
         }
 
         composeTestRule.onNodeWithText("You're all set!").assertIsDisplayed()
@@ -80,7 +102,10 @@ class ReceiverHomeScreenTest {
         )
 
         composeTestRule.setContent {
-            ReceiverHomeScreen(viewModel = viewModel)
+            ReceiverHomeScreen(
+                viewModel = viewModel,
+                authViewModel = mockk(relaxed = true)
+            )
         }
 
         composeTestRule.onNodeWithText("You're all set!").assertIsDisplayed()
@@ -96,7 +121,10 @@ class ReceiverHomeScreenTest {
         )
 
         composeTestRule.setContent {
-            ReceiverHomeScreen(viewModel = viewModel)
+            ReceiverHomeScreen(
+                viewModel = viewModel,
+                authViewModel = mockk(relaxed = true)
+            )
         }
 
         composeTestRule.onNodeWithText("You're offline. Check-ins will be saved and synced later.")

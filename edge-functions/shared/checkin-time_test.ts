@@ -5,6 +5,7 @@ import {
   localDayBoundsUTC,
   OCCURRED_AT_MAX_AGE_MS,
   OCCURRED_AT_MAX_SKEW_MS,
+  replayAnswersRequest,
   resolveOccurredAt,
 } from "./checkin-time.ts";
 
@@ -162,4 +163,34 @@ Deno.test("two instants in one local day share the same bounds", () => {
   const a = localDayBoundsUTC("America/New_York", new Date("2026-03-12T15:00:00.001Z"));
   const b = localDayBoundsUTC("America/New_York", new Date("2026-03-12T15:00:00.999Z"));
   assertEquals(a, b);
+});
+
+// TOP-008. What a check-in replayed from an offline queue closes.
+
+const request = (created_at: string, slot_key: string | null = null, type = "scheduled") =>
+  ({ id: "q", type, slot_key, created_at });
+
+Deno.test("a morning tap delivered in the evening leaves the evening window open", () => {
+  const tapped = new Date("2026-03-12T08:05:00Z");
+  assertEquals(replayAnswersRequest(request("2026-03-12T08:00:00Z", "08:00"), tapped, "08:00"), true);
+  assertEquals(replayAnswersRequest(request("2026-03-12T20:00:00Z", "20:00"), tapped, "08:00"), false);
+  // Queued by an app version that did not store the window.
+  assertEquals(replayAnswersRequest(request("2026-03-12T20:00:00Z", "20:00"), tapped, null), false);
+});
+
+Deno.test("a tap made before its own window opened still answers it", () => {
+  const early = new Date("2026-03-12T07:30:00Z");
+  assertEquals(replayAnswersRequest(request("2026-03-12T08:00:00Z", "08:00"), early, "08:00"), true);
+  assertEquals(replayAnswersRequest(request("2026-03-12T08:00:00Z"), early, null), true);
+});
+
+Deno.test("a family asking after the tap was made still gets an answer", () => {
+  const tapped = new Date("2026-03-12T08:05:00Z");
+  assertEquals(replayAnswersRequest(request("2026-03-12T19:00:00Z", null, "on_demand"), tapped, null), false);
+  assertEquals(replayAnswersRequest(request("2026-03-12T08:00:00Z", null, "on_demand"), tapped, null), true);
+});
+
+Deno.test("a slow phone clock does not leave an answered request open", () => {
+  const tapped = new Date("2026-03-12T18:58:00Z");
+  assertEquals(replayAnswersRequest(request("2026-03-12T19:00:00Z", null, "on_demand"), tapped, null), true);
 });

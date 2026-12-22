@@ -15,7 +15,8 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Two flavours, so every test runs four times.
+    timeout-minutes: 35
 
     defaults:
       run:
@@ -76,14 +77,22 @@ jobs:
       - name: Run unit tests
         run: ./gradlew test --no-daemon
 
-      - name: Build debug APK
+      - name: Build debug APKs (full and receiver)
         run: ./gradlew assembleDebug --no-daemon
 
-      - name: Upload debug APK
+      # The bundle Google Play gets, minified. Signed with the debug key: this checks
+      # that it builds, and Play would reject it.
+      - name: Build receiver release bundle
+        run: ./gradlew bundleReceiverRelease -PtestRelease=true --no-daemon
+
+      - name: Upload debug APKs
         uses: actions/upload-artifact@v4
         with:
           name: dailyok-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            android/app/build/outputs/apk/full/debug/app-full-debug.apk
+            android/app/build/outputs/apk/receiver/debug/app-receiver-debug.apk
+          if-no-files-found: error
           retention-days: 7
 
       - name: Upload test results
@@ -98,27 +107,19 @@ jobs:
     needs: build-and-test
     if: failure() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     steps:
-      - name: Create failure issue
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Report failure
         uses: actions/github-script@v7
         with:
           script: |
-            const title = `Android CI failed on ${context.sha.substring(0, 7)}`;
-            const body = [
-              `## Android Build Failure`,
-              ``,
-              `**Workflow:** ${context.workflow}`,
-              `**Branch:** ${context.ref}`,
-              `**Commit:** ${context.sha}`,
-              `**Run:** ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              ``,
-              `The Android build or test step failed. Please check the workflow run for details.`
-            ].join('\n');
-
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title,
-              body,
-              labels: ['ci-failure']
+            const report = require('./.github/scripts/report-ci-failure.cjs');
+            await report({
+              github, context, core,
+              name: 'Android Build & Test',
             });

@@ -17,7 +17,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class MoodSelectorTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val componentActivityRule = ComponentActivityRule()
+
+    @get:Rule(order = 1)
     val composeTestRule = createComposeRule()
 
     @Test

@@ -59,7 +59,7 @@ describe("Receiver Flow", () => {
       expect(latest.family_id).toBe(familyId);
     });
 
-    it("should handle 'need help' check-in (or return existing daily check-in)", async () => {
+    it("should record 'need help' even after today's check-in", async () => {
       const res = await callEdgeFunction<{
         success: boolean;
         checkin: { response_type: string };
@@ -74,8 +74,8 @@ describe("Receiver Flow", () => {
       });
 
       expect(res.ok).toBe(true);
-      // Duplicate prevention returns existing check-in if already checked in today
-      expect(["ok", "need_help"]).toContain(res.data.checkin.response_type);
+      // Today's "ok" was recorded above; a request for help is not a duplicate of it.
+      expect(res.data.checkin.response_type).toBe("need_help");
     });
 
     it("should handle check-in with location data (or return existing daily check-in)", async () => {

@@ -5,8 +5,15 @@ on:
     branches: [main]
     paths:
       - 'edge-functions/**'
+      - 'scripts/deploy-edge-functions.sh'
       - '.github/workflows/edge-functions-deploy.yml'
   workflow_dispatch:
+
+# One at a time: a run waits for its own commit, so a second deploy landing
+# halfway through would make the first look failed.
+concurrency:
+  group: edge-functions-deploy
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
@@ -60,49 +67,86 @@ jobs:
           load: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          build-args: SOURCE_COMMIT=${{ github.sha }}
+          # A cached layer would skip the Debian updates in the Dockerfile.
+          no-cache: true
 
-      - name: Run Trivy vulnerability scan
-        uses: aquasecurity/trivy-action@0.28.0
+      # Two scans of the same image. The first lists every HIGH and CRITICAL
+      # finding, including those nobody has fixed yet, and never blocks on them.
+      # The second is the gate: it sees only findings that have a fix.
+      - name: Report all HIGH/CRITICAL vulnerabilities
+        # Pinned to a commit: tags in that repo have been deleted and moved.
+        # Check a new one with: git ls-remote --tags https://github.com/aquasecurity/trivy-action
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          format: 'table'
+          exit-code: '0'
+          severity: 'HIGH,CRITICAL'
+          output: 'trivy-all.txt'
+
+      - name: Scan for fixable HIGH/CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
           format: 'table'
           exit-code: '1'
           severity: 'HIGH,CRITICAL'
-          output: 'trivy-results.txt'
+          ignore-unfixed: 'true'
+          output: 'trivy-fixable.txt'
         continue-on-error: true
         id: trivy
+
+      - name: Show every finding, fixed or not
+        if: always()
+        run: |
+          if [ -s trivy-all.txt ]; then
+            cat trivy-all.txt
+            {
+              echo "### HIGH and CRITICAL findings in the image"
+              echo "The gate blocks only those with a fixed version. The rest are listed here and in the trivy-scan artifact."
+              echo '```'
+              grep -E '^Total:|^[^ ]+ \(.+\)$' trivy-all.txt || echo "No findings"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::There is no full Trivy report for this run"
+          fi
 
       - name: Upload Trivy scan results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: trivy-scan-${{ github.run_id }}
-          path: trivy-results.txt
+          path: |
+            trivy-all.txt
+            trivy-fixable.txt
           retention-days: 30
 
-      - name: Fail on HIGH/CRITICAL vulnerabilities
+      - name: Fail on fixable HIGH/CRITICAL vulnerabilities
         if: steps.trivy.outcome == 'failure'
         run: |
-          echo "❌ HIGH or CRITICAL vulnerabilities found in Docker image!"
-          cat trivy-results.txt
+          if [ -s trivy-fixable.txt ]; then
+            cat trivy-fixable.txt
+            echo "::error::HIGH or CRITICAL vulnerabilities with a fix available; the image was not pushed. See docs/runbooks/edge-functions-image.md"
+          else
+            echo "::error::Trivy did not produce a report, so the image was not scanned; it was not pushed"
+          fi
           exit 1
 
       - name: Push Docker image
-        uses: docker/build-push-action@v5
-        with:
-          context: edge-functions
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+        # The image that was scanned. A second build could differ from it.
+        run: docker push --all-tags "$REGISTRY/$IMAGE_NAME"
 
   deploy:
     needs: build-and-push
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
       - name: Load secrets from Infisical
         uses: Infisical/secrets-action@v1.0.7
         with:
@@ -113,42 +157,35 @@ jobs:
           project-slug: "dailyok"
           export-type: "env"
 
+      # COOLIFY_WEBHOOK_URL, COOLIFY_API_TOKEN and EDGE_FUNCTIONS_HEALTH_URL
+      # come from the Infisical step.
       - name: Trigger Coolify deployment via webhook
-        run: |
-          curl -X POST "${{ env.COOLIFY_WEBHOOK_URL }}" \
-            -H "Authorization: Bearer ${{ env.COOLIFY_API_TOKEN }}" \
-            -H "Content-Type: application/json" \
-            -d '{"image": "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"}'
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+        run: scripts/deploy-edge-functions.sh trigger
 
-      - name: Verify deployment health
-        run: |
-          sleep 15
-          for i in {1..5}; do
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${{ env.EDGE_FUNCTIONS_HEALTH_URL }}/health" || echo "000")
-            if [ "$STATUS" = "200" ]; then
-              echo "✅ Edge functions healthy"
-              exit 0
-            fi
-            echo "Waiting for deployment... (attempt $i)"
-            sleep 10
-          done
-          echo "⚠️ Health check timed out — deployment may still be starting"
+      - name: Wait for the new commit to answer /health
+        env:
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: scripts/deploy-edge-functions.sh verify
 
   notify-failure:
     needs: [build-and-push, deploy]
     runs-on: ubuntu-latest
     if: failure()
     permissions:
+      contents: read
       issues: write
     steps:
-      - name: Create failure issue
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Report failure
         uses: actions/github-script@v7
         with:
           script: |
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: `CI Failure: Edge Functions Deploy — ${context.sha.substring(0, 7)}`,
-              body: `## Deploy Failure\n\n- **Workflow:** Edge Functions Deploy\n- **Branch:** ${context.ref}\n- **Commit:** ${context.sha}\n- **Run:** [View logs](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})\n\nPlease investigate and fix.`,
-              labels: ['ci-failure']
+            const report = require('./.github/scripts/report-ci-failure.cjs');
+            await report({
+              github, context, core,
+              name: 'Edge Functions Deploy',
             });

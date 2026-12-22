@@ -60,7 +60,12 @@ data class DaySchedule(
     val thu: String? = null,
     val fri: String? = null,
     val sat: String? = null,
-    val sun: String? = null
+    val sun: String? = null,
+    /**
+     * Several windows a day, keyed by day. A day listed here replaces that day's
+     * single field above; iOS and dispatch_scheduled_checkins() read it the same way.
+     */
+    val multiTimes: Map<String, List<String>>? = null
 ) {
     companion object {
         val weekdays = listOf("mon", "tue", "wed", "thu", "fri")
@@ -78,6 +83,14 @@ data class DaySchedule(
         "sun" -> sun
         else -> null
     }
+
+    /** Every time for [day], ascending. Empty when nothing is scheduled. */
+    fun timesForDay(day: String): List<String> =
+        multiTimes?.get(day)?.takeIf { it.isNotEmpty() }?.sorted() ?: listOfNotNull(timeForDay(day))
+
+    /** [day]'s windows as "HH:mm" with the earliest moved to [first] and the others kept. */
+    fun timesWithFirst(day: String, first: String): List<String> =
+        (listOf(first) + timesForDay(day).drop(1).map { it.take(5) }).distinct().sorted()
 }
 
 @Serializable

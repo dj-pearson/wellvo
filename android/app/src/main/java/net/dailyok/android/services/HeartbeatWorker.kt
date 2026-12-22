@@ -1,38 +1,50 @@
 package net.dailyok.android.services
 
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.os.BatteryManager
 import net.dailyok.android.util.DebugLog as Log
 import androidx.hilt.work.HiltWorker
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ListenableWorker
+import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import dagger.Lazy
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import net.dailyok.android.BuildConfig
 import net.dailyok.android.network.ApiService
+import net.dailyok.android.network.DailyOKError
 import net.dailyok.android.network.HeartbeatRequest
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+
+internal val NEEDS_NETWORK = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+/** Asking again soon can't change a refusal, so that waits for the next period. */
+internal fun retryUnlessRefused(e: Exception): ListenableWorker.Result =
+    if (e is DailyOKError.Auth || e is DailyOKError.Rejected) ListenableWorker.Result.failure()
+    else ListenableWorker.Result.retry()
 
 @HiltWorker
 class HeartbeatWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted workerParams: WorkerParameters,
-    private val apiService: ApiService
+    private val apiService: ApiService,
+    // Lazy: opening the encrypted queue must not be able to stop the heartbeat.
+    private val offlineCheckInService: Lazy<OfflineCheckInService>
 ) : CoroutineWorker(context, workerParams) {
 
     companion object {
         private const val TAG = "HeartbeatWorker"
-        private const val WORK_NAME = "dailyok_heartbeat"
+        internal const val WORK_NAME = "dailyok_heartbeat"
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<HeartbeatWorker>(
                 15, TimeUnit.MINUTES
-            ).build()
+            ).setConstraints(NEEDS_NETWORK).build()
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 WORK_NAME,
@@ -49,28 +61,30 @@ class HeartbeatWorker @AssistedInject constructor(
     }
 
     override suspend fun doWork(): Result {
+        // A check-in saved with no signal goes out even if the app is never reopened.
+        try {
+            offlineCheckInService.get().syncPendingCheckIns()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Log.e(TAG, "Offline check-ins not synced", e)
+        }
+
         return try {
-            val batteryLevel = getBatteryLevel()
+            val batteryLevel = CheckInService.getBatteryLevel(applicationContext)
             apiService.heartbeat(
                 HeartbeatRequest(
                     batteryLevel = batteryLevel,
                     appVersion = BuildConfig.VERSION_NAME
                 )
             )
-            Log.d(TAG, "Heartbeat sent: battery=$batteryLevel%, version=${BuildConfig.VERSION_NAME}")
+            Log.d(TAG, "Heartbeat sent: battery=$batteryLevel, version=${BuildConfig.VERSION_NAME}")
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Heartbeat failed", e)
-            Result.retry()
+            retryUnlessRefused(e)
         }
-    }
-
-    private fun getBatteryLevel(): Double? {
-        val intentFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-        val batteryStatus = applicationContext.registerReceiver(null, intentFilter) ?: return null
-        val level = batteryStatus.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-        val scale = batteryStatus.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-        if (level == -1 || scale == -1) return null
-        return level.toDouble() / scale.toDouble() * 100.0
     }
 }

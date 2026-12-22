@@ -11,7 +11,7 @@ Daily OK is a daily check-in app for families. Owners send check-in requests; Re
 
 ## Tech Stack
 - **iOS App**: Swift 5.9+, SwiftUI, MVVM, iOS 18+, StoreKit 2 (deliberate floor; all targets + Package.swift pin 18.0 to use Live Activities/Control Center/App Intents without availability gating — US-IOS085)
-- **Android App**: Kotlin 1.9+, Jetpack Compose, MVVM, API 26+ (Android 8.0+), Google Play Billing
+- **Android App**: Kotlin 2.1, Jetpack Compose, MVVM, API 26+ (Android 8.0+), compileSdk/targetSdk 36, Google Play Billing (full flavour only)
 - **Edge Functions**: Deno (TypeScript), single HTTP server routing to 7 function handlers
 - **Database**: PostgreSQL via self-hosted Supabase, RLS, pg_cron
 - **Website**: React + TypeScript + Vite, deployed to Cloudflare Pages
@@ -38,7 +38,9 @@ website/                # React + Vite website
     components/         # Header, Footer, Layout, ErrorBoundary
 android/                # Android app (Gradle/Kotlin project)
   app/
-    src/main/
+    src/full/           # Owner onboarding, paywall, Play Billing
+    src/receiver/       # Waitlist shown instead of owner onboarding
+    src/main/           # Shared by both flavours
       java/net/dailyok/android/
         di/             # Hilt dependency injection modules
         data/           # Models, Room entities, DAOs
@@ -68,9 +70,10 @@ docker compose up --build
 xcodebuild -project ios/Daily OK.xcodeproj -scheme Daily OK build
 
 # Android (requires JDK 17+)
-cd android && ./gradlew assembleDebug         # Debug build
-cd android && ./gradlew assembleRelease       # Release build
-cd android && ./gradlew test                  # Unit tests
+# Two flavours: full (everything) and receiver (joins a family; no billing, paywall or owner onboarding)
+cd android && ./gradlew test assembleDebug        # Unit tests and debug builds, both flavours
+cd android && ./gradlew assembleReceiverDebug     # One flavour (or assembleFullDebug)
+cd android && ./gradlew bundleReceiverRelease     # Play bundle; needs signing values, see android/RELEASE.md
 ```
 
 ## Key Architecture Decisions
@@ -84,6 +87,7 @@ cd android && ./gradlew test                  # Unit tests
 ## Common Gotchas
 - iOS: Supabase config comes from Info.plist, injected via BuildConfig.xcconfig
 - Android: Supabase config comes from BuildConfig fields, set in build.gradle.kts from local.properties
+- Android: code only the full app has is in app/src/full, its receiver counterpart in app/src/receiver; both flavours share the applicationId net.dailyok.android and one versionCode sequence
 - Android: EncryptedSharedPreferences replaces iOS Keychain for secure storage
 - Android: FCM replaces APNs — edge functions must support both platforms (check push_tokens.platform)
 - Android: WorkManager for background tasks (heartbeat, location) — minimum 15-min interval
@@ -257,6 +261,12 @@ iOS and Android both persist data on-device (Keychain / EncryptedSharedPreferenc
 
 - Never delete or rename product IDs in App Store Connect / Play Console; create new ones and migrate.
 - The mapping from store product ID → tier is checked in `supabase/migrations` and edge function code; keep all historical product IDs recognized as long as any subscriber may still hold one.
+- App Store Server Notifications V2 are how a renewal reaches us when nobody opens the app. Both URLs in App Store Connect (App Information > App Store Server Notifications) must point at this route, version 2:
+  - Production: `https://functions.dailyok.net/app-store-notifications`
+  - Sandbox: `https://functions.dailyok.net/app-store-notifications`
+- That route has no JWT or shared secret: Apple's signature on the body is the authentication (`edge-functions/shared/app-store-jws.ts`). `apply_app_store_notification()` (00059) stores each notification by its `notificationUUID` with the outcome in `app_store_notifications`.
+- `families.subscription_status = 'cancelled'` means "will not renew", not "ended": check-ins go on to `subscription_expires_at` and through the 7-day grace. Decide who gets prompts with `subscription_allows_checkins()`, never with a list of statuses.
+- `receiver_settings.deactivated_reason = 'subscription_expired'` marks receivers the nightly job turned off. Only those come back when the family returns to `active`; anything else that sets `is_active = FALSE` must leave it NULL.
 
 ### Authoring checklist for a PR that touches persistent state
 

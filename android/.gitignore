@@ -4,6 +4,8 @@
 /.idea
 .DS_Store
 /build
+/app/build
+/.kotlin
 /captures
 .externalNativeBuild
 .cxx
@@ -11,3 +13,4 @@ local.properties
 *.jks
 *.keystore
 node_modules/
+buildSrc/build/

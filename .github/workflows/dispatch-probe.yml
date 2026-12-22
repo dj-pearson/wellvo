@@ -1,0 +1,38 @@
+# Asks the live server every 10 minutes whether check-ins are still going out
+# (TOP-010). Opens one ci-failure issue, comments while it lasts, closes it on
+# recovery. What to do then: docs/runbooks/dispatch-stopped.md
+#
+# GitHub runs schedules only from the default branch, and may start them late.
+name: Dispatch Health Probe
+
+on:
+  schedule:
+    - cron: '4-59/10 * * * *' # off the full hour, when GitHub delays most
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+# Two probes at once could each open an issue.
+concurrency:
+  group: dispatch-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Read /health/dispatch
+        uses: actions/github-script@v7
+        env:
+          # Public and unauthenticated; no secret needed.
+          DISPATCH_HEALTH_URL: https://functions.dailyok.net/health/dispatch
+        with:
+          script: |
+            const probe = require('./.github/scripts/probe-dispatch-health.cjs');
+            await probe({ github, context, core, url: process.env.DISPATCH_HEALTH_URL });

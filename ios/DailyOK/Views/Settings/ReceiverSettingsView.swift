@@ -26,6 +26,7 @@ struct ReceiverSettingsView: View {
     @State private var isSaving = false
     @State private var showSavedConfirmation = false
     @State private var errorMessage: String?
+    @State private var unreachedPrompt: UnreachedPrompt?
     @State private var receiverMode: ReceiverMode = .standard
     @State private var simpleMode = false
     @State private var audioConfirmationEnabled = false
@@ -352,6 +353,7 @@ struct ReceiverSettingsView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+        .unreachedPromptAlert($unreachedPrompt)
     }
 
     // MARK: - Schedule Sections
@@ -466,13 +468,20 @@ struct ReceiverSettingsView: View {
     private func sendManualCheckIn() async {
         isSendingManual = true
         do {
-            try await CheckInService.shared.sendOnDemandCheckIn(
+            let delivery = try await CheckInService.shared.sendOnDemandCheckIn(
                 receiverId: member.userId,
                 familyId: member.familyId
             )
-            showManualSent = true
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            showManualSent = false
+            unreachedPrompt = UnreachedPrompt(
+                name: member.user?.displayName ?? String(localized: "your family member", comment: "Stands in for a receiver whose name is unknown"),
+                phone: member.user?.phone,
+                delivery: delivery
+            )
+            if delivery == .sent {
+                showManualSent = true
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                showManualSent = false
+            }
         } catch {
             errorMessage = error.localizedDescription
         }

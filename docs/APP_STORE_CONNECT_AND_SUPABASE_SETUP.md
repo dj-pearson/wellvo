@@ -614,20 +614,25 @@ Configure in **App Store Connect → App → App Information → App Store Serve
 
 | Field          | Value                                          |
 | -------------- | ---------------------------------------------- |
-| Production URL | `https://functions.dailyok.net/subscription-webhook` |
-| Sandbox URL    | `https://functions.dailyok.net/subscription-webhook` |
+| Production URL | `https://functions.dailyok.net/app-store-notifications` |
+| Sandbox URL    | `https://functions.dailyok.net/app-store-notifications` |
 | Version        | Version 2                                      |
 
-**Notification types to handle:**
+To check it, buy a plan in a TestFlight build with a sandbox account. A `SUBSCRIBED` row then
+appears in `app_store_notifications` (migration `00059`). The App Store Server API can also send
+a `TEST` notification to either URL.
 
-- `DID_CHANGE_RENEWAL_STATUS` — Subscription auto-renew toggled
+**Notification types acted on** (every other type is stored and acknowledged):
+
 - `DID_RENEW` — Subscription successfully renewed
 - `EXPIRED` — Subscription expired
 - `GRACE_PERIOD_EXPIRED` — Billing grace period ended
 - `DID_FAIL_TO_RENEW` — Billing retry failed
 - `SUBSCRIBED` — New subscription or resubscribe
-- `DID_CHANGE_RENEWAL_INFO` — Upgrade/downgrade/crossgrade
-- `REVOKE` — Refund or family sharing revocation
+- `DID_CHANGE_RENEWAL_PREF` — Upgrade, or a downgrade that starts at the next renewal
+- `REFUND`, `REFUND_REVERSED` — Apple took the purchase back, or undid that
+- `REVOKE` — Family Sharing access withdrawn
+- `RENEWAL_EXTENDED` — Renewal date extended
 - `OFFER_REDEEMED` — Promotional or introductory offer redeemed
 
 ### 3.6 Subscription Review Notes
@@ -790,6 +795,7 @@ SELECT * FROM cron.job;
 -- You should see jobs for:
 -- - Check-in dispatching (per-receiver scheduled times)
 -- - Escalation tick (every minute)
+-- - Dispatch outbox sweep: resends unconfirmed prompts and escalations (every minute)
 -- - Grace period enforcement (daily at 1 AM UTC)
 -- - Data retention cleanup (daily at 3 AM UTC)
 -- - Pattern drift detection (daily at 11 PM UTC)
@@ -920,10 +926,13 @@ curl https://functions.dailyok.net/health
 | `/process-checkin-response`  | POST   | User JWT     | App / Notification Action         |
 | `/escalation-tick`           | POST   | Service Role | pg_cron (every minute)            |
 | `/on-demand-checkin`         | POST   | User JWT     | Owner taps "Check on [Name]"      |
-| `/subscription-webhook`      | POST   | Apple Signed | App Store Server Notifications V2 |
+| `/subscription-webhook`      | POST   | User JWT     | App, after a purchase and at launch |
+| `/app-store-notifications`   | POST   | Apple Signed | App Store Server Notifications V2 |
 | `/invite-receiver`           | POST   | User JWT     | Owner invites a receiver          |
+| `/family-viewers`            | POST   | User JWT     | Owner manages who gets alerts     |
 | `/subscription-cancellation` | POST   | Service Role | Subscription lifecycle            |
 | `/health`                    | GET    | None         | Monitoring                        |
+| `/health/dispatch`           | GET    | None         | Dispatch probe (every 10 minutes) |
 
 ---
 

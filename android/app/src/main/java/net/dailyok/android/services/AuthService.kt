@@ -18,6 +18,7 @@ import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.auth.user.UserSession
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
+import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.buildJsonObject
@@ -32,7 +33,8 @@ import javax.inject.Singleton
 @Singleton
 class AuthService @Inject constructor(
     private val supabase: SupabaseClient,
-    private val secureStorage: SecureStorage
+    private val secureStorage: SecureStorage,
+    private val backgroundReporting: BackgroundReporting
 ) {
     val sessionStatus: Flow<SessionStatus>
         get() = supabase.auth.sessionStatus
@@ -192,6 +194,9 @@ class AuthService @Inject constructor(
     private data class TimezoneOnly(val timezone: String? = null)
 
     suspend fun signOut() {
+        // First, and not left to the session status: with no connection the
+        // server sign-out can fail without the status ever changing.
+        backgroundReporting.stop()
         try {
             supabase.auth.signOut()
         } catch (_: Exception) { }
@@ -234,6 +239,9 @@ class AuthService @Inject constructor(
             .select(Columns.list("role")) {
                 filter { eq("user_id", userId) }
                 filter { eq("status", "active") }
+                // The enum's order is owner, receiver, viewer. Someone who checks in to
+                // one family and gets alerts about another needs the check-in screen.
+                order("role", Order.ASCENDING)
                 limit(1)
             }
             .decodeList<RoleOnly>()

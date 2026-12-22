@@ -4760,3 +4760,99 @@ background, offline queue without network lookups, stale reminders).
   server-side; App Store Connect privacy answers drop "Photos or Videos";
   confirm trial length in ASC vs Terms.tsx; CLAUDE.md still mentions
   Package.swift; App Store receipt verification (staged backend) not done.
+
+================================================================================
+2026-12-21 - Top-ten loop, wave 1 (claude/friendly-gates-bw3g67)
+================================================================================
+
+  Each story: one agent builds in its own worktree, a second tries to break it.
+  TOP-001: DONE - Need Help / Call Me always alert owner and viewers (00055)
+  TOP-002: DONE - dispatch_outbox retries prompts and escalations (00056)
+  TOP-003: DONE - migration ledger, encrypted backups, honest deploy checks
+  TOP-004: DONE - Android compiles; 102 tests per variant
+  Review caught: a help request that reached nobody answered 200; viewer alerts
+  cancelled mid-retry; database read errors counted as delivered; the runner
+  reporting success for a rolled-back migration.
+  Combined after merge: deno 70 passed; 57 migrations applied, 2 SQL test files
+  ok; release scripts ok; gradle test assembleDebug ok.
+  Added TOP-019 (edge image gate), TOP-020 (Android signals), TOP-021 (grants).
+
+================================================================================
+2026-12-22 - Top-ten loop, wave 2
+================================================================================
+
+  TOP-006: DONE - failed alerts retried, logged truthfully, viewers sooner (00057)
+  TOP-019: DONE - Deno 2.9.9 image passes the Trivy gate; deploy checks commit
+  TOP-005: BUILT - iOS help button; waiting on iOS Tests
+  TOP-007: BUILT - App Store transaction checks (00058); waiting on iOS Tests
+  Review caught: a stale 'sent' screen on a new help request; Undo deleting a
+  help request; a renewal switching off a paid receiver; a double prompt after
+  snooze; deploys that would have failed on a null commit.
+  Merge caught: TOP-007 did not type-check on TOP-019's Deno. Fixed.
+  Combined: deno 151 passed; 59 migrations applied, 4 SQL test files ok.
+  Added TOP-022 (honest on-demand check-in, dead tokens).
+  iOS Tests run 50933105541: success, 20 UrgentRequestTests ran. TOP-007 DONE. TOP-005 needs a visual check.
+
+================================================================================
+2026-12-22 - Top-ten loop, wave 3
+================================================================================
+
+  TOP-008: DONE - Android check-in windows, online and offline
+  TOP-020: DONE - Android safety signals reach the server
+  TOP-009: DONE - App Store server notifications (00059)
+  TOP-022: DONE - honest on-demand result; dead tokens retired
+  TOP-010: BUILT - dispatch alarm (00060); waiting on a probe run from main
+  Review caught: a morning check-in sent late closing the evening request; an
+  app launch overwriting a renewal and switching receivers off; 00060 doubling
+  the cron jobs; a help request to a dead phone answering 200.
+  Merge caught: the outage check ignored cancelled families with paid time left.
+  Combined: deno 192 passed; 61 migrations, 6 SQL test files; scripts ok; gradle ok.
+  Added TOP-023 (iOS later windows, device_reached in the apps).
+
+================================================================================
+2026-12-22 - Top-ten loop, wave 4
+================================================================================
+
+  TOP-011: DONE - receiver-only Android app (00061)
+  TOP-012: DONE - email as a backup alert channel (00062)
+  TOP-016: DONE - 'For myself' server side (00065)
+  Review caught: an invited parent joined at sign-in then told it had failed; an
+  accepted email stopping push and text retries and delaying the viewers.
+  Merge caught: 00062 dropped the waitlist from the data export; solo friends got
+  no email leg; Android's saved check-in count could show 0 with one waiting (an
+  intermittent test failure that was a real race). All fixed.
+  Combined: deno 254 passed; 64 migrations, 9 SQL test files ok; scripts ok;
+  gradle ok; website build ok, 213 tests passed.
+  Found: nothing in the product can add a viewer, so viewer alerts reach nobody.
+  Added TOP-024 (viewer invites) and TOP-025 (email switches, viewer screen).
+
+================================================================================
+2026-12-22 - Top-ten loop, wave 5
+================================================================================
+
+  TOP-013: BUILT - setup reminders (00063); the receiver text waits on a decision
+  TOP-014: DONE - Android invite page, off until the Play listing is live
+  TOP-015: DONE - check in by text (00064), off by default
+  TOP-024: DONE - viewer invites (00066); Swift waits on iOS Tests
+  Review caught: a cancelled invite revived by a fast clock; HELP by text lost
+  after a restart or with the database down; joining as a viewer renaming the
+  person in their own family; no notification permission after a code join.
+  Merge caught: the setup reminder did not honour TOP-015's STOP record. Joined.
+  Combined: deno 355 passed; 67 migrations, 13 SQL test files ok; scripts ok;
+  gradle ok; website build ok, 241 tests passed.
+  Added TOP-026 (account deletion on iOS) and TOP-027 (accept a viewer invite
+  when you already have a home).
+
+================================================================================
+2026-12-22 - Top-ten loop, wave 6
+================================================================================
+
+  TOP-017: BUILT - 'For myself' on iOS; waiting on a look at the screens
+  TOP-021: DONE - internal database jobs run only as the server (00068)
+  TOP-023: DONE - iOS later windows, unreached phones shown to owners (00067)
+  Review caught: a late answer to a missed window counted as the next one, whose
+  prompt was then never sent (both apps); no notification request after leaving
+  'For myself' setup early; a snooze that worked without signing in.
+  Merge caught: SettingsView too large for the compiler. Split into sections.
+  Combined: deno 356 passed; 69 migrations, 15 SQL test files ok; gradle ok;
+  iOS Tests run 50967713061 success, 329 tests.

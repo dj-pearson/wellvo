@@ -1,7 +1,10 @@
 package net.dailyok.android.ui
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import io.mockk.every
 import io.mockk.mockk
@@ -10,6 +13,7 @@ import net.dailyok.android.data.models.Mood
 import net.dailyok.android.data.models.DailyOKAlert
 import net.dailyok.android.ui.screens.owner.DashboardScreen
 import net.dailyok.android.viewmodels.DashboardViewModel
+import net.dailyok.android.viewmodels.FamilyViewModel
 import net.dailyok.android.viewmodels.ReceiverCheckInStatus
 import net.dailyok.android.viewmodels.ReceiverStatusCard
 import net.dailyok.android.viewmodels.WeeklySummary
@@ -23,7 +27,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = android.app.Application::class)
 class DashboardScreenTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val componentActivityRule = ComponentActivityRule()
+
+    @get:Rule(order = 1)
     val composeTestRule = createComposeRule()
 
     private fun createViewModel(
@@ -40,8 +47,19 @@ class DashboardScreenTest {
             every { this@mockk.errorMessage } returns MutableStateFlow(errorMessage)
             every { successMessage } returns MutableStateFlow(null)
             every { sendingCheckInFor } returns MutableStateFlow(emptySet())
+            every { unreachedPrompt } returns MutableStateFlow(null)
             every { cooldownUntil } returns MutableStateFlow(emptyMap())
             every { this@mockk.alerts } returns MutableStateFlow(alerts)
+        }
+    }
+
+    // The empty state auto-opens the add-a-receiver walkthrough, which reads these.
+    private fun createFamilyViewModel(): FamilyViewModel {
+        return mockk(relaxed = true) {
+            every { isInviting } returns MutableStateFlow(false)
+            every { inviteSuccess } returns MutableStateFlow(false)
+            every { inviteError } returns MutableStateFlow(null)
+            every { inviteToSend } returns MutableStateFlow(null)
         }
     }
 
@@ -52,11 +70,12 @@ class DashboardScreenTest {
         composeTestRule.setContent {
             DashboardScreen(
                 viewModel = viewModel,
-                userId = "test-user"
+                userId = "test-user",
+                familyViewModel = createFamilyViewModel()
             )
         }
 
-        composeTestRule.onNodeWithText("No Receivers Yet").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Add Your First Family Member").assertIsDisplayed()
     }
 
     @Test
@@ -82,11 +101,17 @@ class DashboardScreenTest {
         composeTestRule.setContent {
             DashboardScreen(
                 viewModel = viewModel,
-                userId = "test-user"
+                userId = "test-user",
+                familyViewModel = createFamilyViewModel()
             )
         }
 
-        composeTestRule.onNodeWithText("Mom").assertIsDisplayed()
+        // Once in today's timeline, once on the status card.
+        val names = composeTestRule.onAllNodesWithText("Mom")
+        names.assertCountEquals(2)
+        names[0].assertIsDisplayed()
+        names[1].assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Mom, Checked In, 5 day streak").assertIsDisplayed()
         composeTestRule.onNodeWithText("Checked In").assertIsDisplayed()
     }
 
@@ -120,7 +145,8 @@ class DashboardScreenTest {
         composeTestRule.setContent {
             DashboardScreen(
                 viewModel = viewModel,
-                userId = "test-user"
+                userId = "test-user",
+                familyViewModel = createFamilyViewModel()
             )
         }
 
@@ -129,16 +155,17 @@ class DashboardScreenTest {
     }
 
     @Test
-    fun `loading state shows progress indicator`() {
+    fun `loading state shows skeleton`() {
         val viewModel = createViewModel(isLoading = true)
 
         composeTestRule.setContent {
             DashboardScreen(
                 viewModel = viewModel,
-                userId = "test-user"
+                userId = "test-user",
+                familyViewModel = createFamilyViewModel()
             )
         }
 
-        composeTestRule.onNodeWithText("Loading...").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Loading dashboard").assertIsDisplayed()
     }
 }

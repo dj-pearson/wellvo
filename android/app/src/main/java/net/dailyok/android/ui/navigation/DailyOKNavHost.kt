@@ -14,7 +14,7 @@ import net.dailyok.android.ui.screens.auth.AuthScreen
 import androidx.activity.compose.BackHandler
 import net.dailyok.android.ui.screens.onboarding.GetStartedScreen
 import net.dailyok.android.ui.screens.onboarding.MembershipLoadFailedScreen
-import net.dailyok.android.ui.screens.onboarding.OnboardingScreen
+import net.dailyok.android.ui.screens.onboarding.OwnerSetupScreen
 import net.dailyok.android.ui.screens.onboarding.PairingCodeScreen
 import net.dailyok.android.ui.screens.onboarding.ReceiverOnboardingScreen
 import net.dailyok.android.ui.screens.owner.OwnerTabsScreen
@@ -91,7 +91,9 @@ fun DailyOKNavHost(
             // System back on the first step returns to the start choice (the
             // screen's own handlers take precedence on later steps).
             BackHandler { onLeaveOwnerSetup() }
-            OnboardingScreen(
+            // Owner onboarding in the full app, a waitlist in the receiver app.
+            OwnerSetupScreen(
+                onBack = onLeaveOwnerSetup,
                 // Routing follows the role: the family exists now, so this user
                 // owns it. Navigating directly raced the route recomputation.
                 onComplete = { onJoined(UserRole.Owner) }

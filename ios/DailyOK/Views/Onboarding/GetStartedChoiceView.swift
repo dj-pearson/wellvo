@@ -4,12 +4,13 @@ import SwiftUI
 ///
 /// Before this existed, such a user fell straight through to the owner's tabs:
 /// an empty dashboard whose "Get Started" needed an owner role they did not
-/// have (owner setup was unreachable), and — for a receiver whose invite had
-/// not matched — owner screens they should never see. Setup has exactly two
-/// starts, so ask:
-///   * "Set up check-ins for someone" → owner onboarding (create the family,
-///     invite the first receiver).
-///   * "I was invited"                → enter the setup code from the text.
+/// have (owner setup was unreachable), and, for a receiver whose invite had
+/// not matched, owner screens they should never see. Setup has three starts,
+/// so ask:
+///   * "I was invited": enter the setup code from the text.
+///   * "For someone else": owner onboarding (create the family, invite the
+///     first receiver).
+///   * "For myself": the user checks in, and friends get the alerts.
 struct GetStartedChoiceView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var authViewModel: AuthViewModel
@@ -19,43 +20,10 @@ struct GetStartedChoiceView: View {
         ZStack {
             AmbientBackground(tone: .calm)
 
-            VStack(spacing: 24) {
-                Spacer()
-
-                VStack(spacing: 8) {
-                    Text("Welcome to Daily OK")
-                        .font(.largeTitle.weight(.bold))
-                        .multilineTextAlignment(.center)
-                    Text("How will you use it?")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                }
-
-                VStack(spacing: 12) {
-                    choiceButton(
-                        title: "I was invited",
-                        subtitle: "Someone sent me a text with a setup code",
-                        icon: "envelope.open.fill"
-                    ) {
-                        appState.showPairingCodeEntry = true
-                    }
-
-                    choiceButton(
-                        title: "Set up check-ins for someone",
-                        subtitle: "A parent, grandparent, teen or friend",
-                        icon: "person.2.fill"
-                    ) {
-                        appState.isOnboarding = true
-                    }
-                }
-                .padding(.horizontal, 24)
-
-                Spacer()
-
-                Button("Sign out") { showSignOutConfirm = true }
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 16)
+            // Three choices don't fit a small phone at the largest text sizes.
+            ViewThatFits(in: .vertical) {
+                choices
+                ScrollView { choices }
             }
         }
         .confirmationDialog("Sign out of Daily OK?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
@@ -63,6 +31,55 @@ struct GetStartedChoiceView: View {
                 Task { await authViewModel.signOut() }
             }
             Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private var choices: some View {
+        VStack(spacing: 24) {
+            Spacer()
+
+            VStack(spacing: 8) {
+                Text("Welcome to Daily OK")
+                    .font(.largeTitle.weight(.bold))
+                    .multilineTextAlignment(.center)
+                Text("How will you use it?")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(spacing: 12) {
+                choiceButton(
+                    title: "I was invited",
+                    subtitle: "Someone sent me a text with a setup code",
+                    icon: "envelope.open.fill"
+                ) {
+                    appState.showPairingCodeEntry = true
+                }
+
+                choiceButton(
+                    title: "For someone else",
+                    subtitle: "A parent, grandparent, teen or friend checks in, and you get the alerts",
+                    icon: "person.2.fill"
+                ) {
+                    appState.isOnboarding = true
+                }
+
+                choiceButton(
+                    title: "For myself",
+                    subtitle: "I check in each day, and a friend is told if I miss one",
+                    icon: "person.fill.checkmark"
+                ) {
+                    appState.isSettingUpSolo = true
+                }
+            }
+            .padding(.horizontal, 24)
+
+            Spacer()
+
+            Button("Sign out") { showSignOutConfirm = true }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 16)
         }
     }
 

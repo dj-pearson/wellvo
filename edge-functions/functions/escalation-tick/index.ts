@@ -2,10 +2,22 @@ import { supabaseAdmin } from "../../shared/supabase.ts";
 import { sendPushNotification, buildCheckinPayload } from "../../shared/apns.ts";
 import type { APNsPayload } from "../../shared/apns.ts";
 import { sendFCMNotification, buildFCMCheckinPayload, buildFCMAlertPayload } from "../../shared/fcm.ts";
-import { sendSMS, buildEscalationSMS } from "../../shared/sms.ts";
-import { logInfo, logWarn, logError } from "../../shared/logger.ts";
+import { buildEscalationSMS } from "../../shared/sms.ts";
+import { logWarn, logError } from "../../shared/logger.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 import { sanitizeDisplayName } from "../../shared/validation.ts";
+import { deactivateDeadTokens } from "../../shared/push-tokens.ts";
+import { deliverAlert } from "../../shared/alert-delivery.ts";
+import type { AlertMessage } from "../../shared/alert-delivery.ts";
+import type { AlertRecipient } from "../../shared/alert-fanout.ts";
+import { decideStep, ownerWasReached, planResend } from "../../shared/escalation-outcome.ts";
+import type { PriorRow } from "../../shared/escalation-outcome.ts";
+import { escalatesToFriends, tellNobodyWasAlerted } from "../../shared/solo-family.ts";
+import { buildFriendAlert } from "../../shared/solo-copy.ts";
+import { textChannelFor } from "../../shared/text-checkins.ts";
+import { buildReminderText } from "../../shared/sms-copy.ts";
+
+const PATH = "/escalation-tick";
 
 interface PushToken {
   token: string;
@@ -35,24 +47,33 @@ async function sendByPlatform(
   );
 }
 
-async function deactivateInvalidTokens(
-  tokens: PushToken[],
-  results: { success: boolean; statusCode: number; reason?: string }[],
-  userId: string,
-): Promise<void> {
-  for (let i = 0; i < results.length; i++) {
-    const isInvalid =
-      results[i].statusCode === 410 ||
-      results[i].reason === "NOT_FOUND" ||
-      results[i].reason === "UNREGISTERED";
-    if (isInvalid) {
-      await supabaseAdmin
-        .from("push_tokens")
-        .update({ is_active: false })
-        .eq("token", tokens[i].token);
-      console.log(`Deactivated invalid ${tokens[i].platform} token for user ${userId}`);
-    }
-  }
+/**
+ * True when a query failed, as opposed to matching no row, which `.single()`
+ * reports as PGRST116.
+ */
+function lookupFailed(error: { code?: string } | null): boolean {
+  return error != null && error.code !== "PGRST116";
+}
+
+/**
+ * Not everyone was told, and trying again might work. The dispatch outbox
+ * (migration 00056) takes a 2xx as final and resends on a 503. Before that
+ * migration nothing reads the status.
+ */
+function resendResponse(step: number, error: string): Response {
+  return new Response(
+    JSON.stringify({ error, escalation_step: step }),
+    { status: 503, headers: { "Content-Type": "application/json" } }
+  );
+}
+
+function lookupFailedResponse(step: number, userId?: string): Response {
+  logError("Escalation step could not look up its recipients", null, {
+    path: PATH,
+    userId,
+    escalation_step: step,
+  });
+  return resendResponse(step, "Could not look up recipients");
 }
 
 interface EscalationRequest {
@@ -112,7 +133,7 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
           { type: "geofence_alert", receiver_id },
           { priority: 10 },
         );
-        await deactivateInvalidTokens(ownerTokens, results, family.owner_id);
+        await deactivateDeadTokens(ownerTokens, results, family.owner_id);
       }
     }
 
@@ -154,7 +175,7 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
           { type: "low_battery_alert", receiver_id },
           { priority: 10 },
         );
-        await deactivateInvalidTokens(ownerTokens, results, targetOwnerId);
+        await deactivateDeadTokens(ownerTokens, results, targetOwnerId);
       }
     }
 
@@ -181,288 +202,275 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
     }
   }
 
-  if (escalation_step != null && escalation_step <= 1) {
+  if (escalation_step == null) {
+    return new Response(
+      JSON.stringify({ success: true, escalation_step }),
+      { headers: { "Content-Type": "application/json" } }
+    );
+  }
+
+  if (escalation_step <= 1) {
     // Step 1: Second reminder to receiver
-    const { data: receiverTokens } = await supabaseAdmin
-      .from("push_tokens")
-      .select("token, platform")
-      .eq("user_id", receiver_id)
-      .eq("is_active", true);
-
-    if (receiverTokens?.length) {
-      // Carry the window this reminder is chasing, so a receiver who answers it
-      // while offline queues against the right slot instead of day-level
-      // (US-IOS138). A failed lookup is not worth failing the reminder over —
-      // null just means day-level, which is what happened before this existed.
-      let slotKey: string | null = null;
-      if (request_id) {
-        const { data: requestRow } = await supabaseAdmin
-          .from("checkin_requests")
-          .select("slot_key")
-          .eq("id", request_id)
-          .single();
-        slotKey = (requestRow?.slot_key as string | null | undefined) ?? null;
-      }
-
-      // A check-in reminder is only actionable if it carries the request it is
-      // about: the app keys its notification actions off checkin_request_id and
-      // silently ignores a payload without one. Sending it anyway produces a
-      // notification whose buttons do nothing, which is worse than not sending —
-      // the receiver believes they answered. So skip and say why.
-      if (!request_id) {
-        logWarn("Skipping step-1 reminder with no request_id", {
-          path: "/escalation-tick",
-          userId: receiver_id,
-        });
-      } else {
-        const apnsPayload = buildCheckinPayload("", request_id, "escalation", escalation_step, undefined, slotKey);
-        const fcmPayload = buildFCMCheckinPayload("", request_id, receiver_id, "escalation", escalation_step, undefined, slotKey);
-        const results = await Promise.all(
-          receiverTokens.map((t: PushToken) => {
-            if (t.platform === "android") {
-              return sendFCMNotification(t.token, fcmPayload);
-            }
-            return sendPushNotification(t.token, apnsPayload, { priority: 10 });
-          })
-        );
-        await deactivateInvalidTokens(receiverTokens, results, receiver_id);
-      }
+    //
+    // A check-in reminder is only actionable if it carries the request it is
+    // about: the app keys its notification actions off checkin_request_id and
+    // silently ignores a payload without one. Sending it anyway produces a
+    // notification whose buttons do nothing, which is worse than not sending:
+    // the receiver believes they answered. So skip and say why.
+    if (!request_id) {
+      logWarn("Skipping step-1 reminder with no request_id", { path: PATH, userId: receiver_id });
+      return new Response(
+        JSON.stringify({ success: true, escalation_step }),
+        { headers: { "Content-Type": "application/json" } }
+      );
     }
 
-    await supabaseAdmin.from("notification_log").insert({
-      user_id: receiver_id,
-      checkin_request_id: request_id,
-      type: "escalation",
-      status: "sent",
-    });
-  } else if (escalation_step === 2) {
-    // Step 2: Alert to Owner
-    const { data: ownerTokens } = await supabaseAdmin
-      .from("push_tokens")
-      .select("token, platform")
-      .eq("user_id", owner_id)
-      .eq("is_active", true);
-
-    const { data: receiver } = await supabaseAdmin
-      .from("users")
-      .select("display_name")
-      .eq("id", receiver_id)
+    // Carry the window this reminder is chasing, so a receiver who answers it
+    // while offline queues against the right slot instead of day-level
+    // (US-IOS138). A failed lookup is not worth failing the reminder over:
+    // null just means day-level, which is what happened before this existed.
+    const { data: requestRow } = await supabaseAdmin
+      .from("checkin_requests")
+      .select("slot_key")
+      .eq("id", request_id)
       .single();
+    const slotKey = (requestRow?.slot_key as string | null | undefined) ?? null;
 
-    // Declared here, not inside the push block below. The SMS fallback further
-    // down is a SIBLING block, not a nested one, so a const declared in the push
-    // block is out of scope there — `deno run` strips types without checking, so
-    // this reached production as a ReferenceError that killed the escalation SMS
-    // the moment an owner had SMS enabled and a phone on file (US-EDGE001).
-    const safeReceiverName = sanitizeDisplayName(receiver?.display_name || "Your family member");
+    const channel = await textChannelFor(receiver_id, family_id);
+    if (channel === "unknown") return lookupFailedResponse(escalation_step, receiver_id);
+    // They replied STOP: nothing to send, and the family is told at the next step.
+    if (channel !== "app" && !channel.active) {
+      return new Response(
+        JSON.stringify({ success: true, skipped: "texts_stopped", escalation_step }),
+        { headers: { "Content-Type": "application/json" } }
+      );
+    }
 
-    let delivered = false;
-    const failures: string[] = [];
+    return await runStep(body, escalation_step, [{ userId: receiver_id, role: "receiver" }], {
+      apns: buildCheckinPayload("", request_id, "escalation", escalation_step, undefined, slotKey),
+      apnsOptions: { priority: 10 },
+      fcm: buildFCMCheckinPayload("", request_id, receiver_id, "escalation", escalation_step, undefined, slotKey),
+      sms: channel === "app" ? "" : buildReminderText(channel.ownerName),
+    }, false, channel === "app" ? undefined : channel.phone);
+  }
 
-    if (ownerTokens?.length) {
-      const alertTitle = "Missed Check-In";
-      const alertBody = `${safeReceiverName} hasn't checked in yet. They've been reminded twice.`;
-      const payload = {
+  const { data: receiver } = await supabaseAdmin
+    .from("users")
+    .select("display_name")
+    .eq("id", receiver_id)
+    .single();
+
+  // In a solo family step 2 goes to the friends, and step 3 to any of them that
+  // step 2 did not reach.
+  const solo = await escalatesToFriends(owner_id, receiver_id, family_id);
+
+  if (escalation_step === 2 && !solo) {
+    // Step 2: Alert to Owner
+    const name = sanitizeDisplayName(receiver?.display_name || "Your family member");
+    const title = "Missed Check-In";
+    const text = `${name} hasn't checked in yet. They've been reminded twice.`;
+    return await runStep(body, escalation_step, owner_id ? [{ userId: owner_id, role: "owner" }] : [], {
+      apns: {
         aps: {
-          alert: { title: alertTitle, body: alertBody },
+          alert: { title, body: text },
           sound: "urgent.caf",
           "interruption-level": "time-sensitive" as const,
           "thread-id": `alert-${request_id}`,
           // Without a category iOS renders this with NO action buttons, so the
-          // one notification the owner most needs to act on — their relative
-          // has missed a check-in — offered nothing but "open the app and go
-          // find them". URGENT_ALERT is registered by the app and carries
-          // "Call Now".
+          // one notification the owner most needs to act on offered nothing but
+          // "open the app and go find them". URGENT_ALERT is registered by the
+          // app and carries "Call Now".
           category: "URGENT_ALERT",
         },
         checkin_request_id: request_id,
-        // "Call Now" looks the number up by receiver_id. The FCM data below has
-        // always carried it; the APNs payload did not, so the action would have
-        // been dead on iOS even once the category was attached.
+        // "Call Now" looks the number up by receiver_id.
         receiver_id,
         type: "owner_alert",
-      };
-
-      const results = await sendByPlatform(
-        ownerTokens, payload, alertTitle, alertBody,
-        { checkin_request_id: request_id || "", type: "owner_alert", receiver_id },
-        { priority: 10 },
-      );
-      await deactivateInvalidTokens(ownerTokens, results, owner_id!);
-      if (results.some((r) => r.success)) {
-        delivered = true;
-      } else {
-        failures.push(`push failed on ${results.length} device(s)`);
-      }
-    } else {
-      failures.push("no active push tokens");
-    }
-
-    // SMS fallback for owner — send if push tokens are missing or as supplement
-    const { data: ownerUser } = await supabaseAdmin
-      .from("users")
-      .select("phone")
-      .eq("id", owner_id)
-      .single();
-
-    // Check if SMS escalation is enabled for this receiver's settings
-    const { data: receiverMember } = await supabaseAdmin
-      .from("family_members")
-      .select("id")
-      .eq("user_id", receiver_id)
-      .eq("family_id", family_id)
-      .single();
-
-    let smsEnabled = false;
-    if (receiverMember) {
-      const { data: settings } = await supabaseAdmin
-        .from("receiver_settings")
-        .select("sms_escalation_enabled")
-        .eq("family_member_id", receiverMember.id)
-        .single();
-      smsEnabled = settings?.sms_escalation_enabled ?? false;
-    }
-
-    if (smsEnabled && ownerUser?.phone) {
-      const smsBody = buildEscalationSMS(
-        safeReceiverName,
-        "owner_alert"
-      );
-      logInfo("Sending owner escalation SMS", { path: "/escalation-tick", userId: owner_id });
-      const smsResult = await sendSMS(ownerUser.phone, smsBody);
-      if (smsResult.success) {
-        delivered = true;
-      } else {
-        logError("Owner escalation SMS failed", smsResult.error, { path: "/escalation-tick", userId: owner_id });
-        failures.push(`SMS failed: ${smsResult.error || "unknown error"}`);
-      }
-    }
-
-    // One row with the real outcome. It used to log "sent" unconditionally, so
-    // an owner with no push token and SMS off — who was told nothing — looked
-    // alerted in every report.
-    if (!delivered) {
-      logError("Owner missed-check-in alert reached no device", null, {
-        path: "/escalation-tick",
-        userId: owner_id,
-      });
-    }
-    await supabaseAdmin.from("notification_log").insert({
-      user_id: owner_id,
-      checkin_request_id: request_id,
-      type: "owner_alert",
-      status: delivered ? "sent" : "failed",
-      error_message: delivered ? null : failures.join("; ") || "no delivery channel",
+      },
+      apnsOptions: { priority: 10 },
+      fcm: buildFCMAlertPayload(title, text, {
+        checkin_request_id: request_id || "",
+        type: "owner_alert",
+        receiver_id,
+      }),
+      sms: buildEscalationSMS(name, "owner_alert"),
+      email: { kind: "missed_checkin", title, text, receiverName: name, checkinRequestId: request_id },
     });
-  } else if (escalation_step != null && escalation_step >= 3) {
-    // Step 3: Alert to all Viewers
-    const { data: viewers } = await supabaseAdmin
-      .from("family_members")
-      .select("user_id")
-      .eq("family_id", family_id)
-      .eq("role", "viewer")
-      .eq("status", "active");
-
-    const { data: receiver } = await supabaseAdmin
-      .from("users")
-      .select("display_name")
-      .eq("id", receiver_id)
-      .single();
-
-    // Same scoping bug as the owner path above (US-EDGE001).
-    const safeViewerReceiverName = sanitizeDisplayName(receiver?.display_name || "A family member");
-
-    // Viewer SMS follows the same per-receiver opt-in as the owner's. It used to
-    // text every viewer with a number on file, whatever the owner had chosen.
-    let viewerSmsEnabled = false;
-    if (viewers?.length) {
-      const { data: receiverMember } = await supabaseAdmin
-        .from("family_members")
-        .select("id")
-        .eq("user_id", receiver_id)
-        .eq("family_id", family_id)
-        .maybeSingle();
-      if (receiverMember) {
-        const { data: settings } = await supabaseAdmin
-          .from("receiver_settings")
-          .select("sms_escalation_enabled")
-          .eq("family_member_id", receiverMember.id)
-          .maybeSingle();
-        viewerSmsEnabled = settings?.sms_escalation_enabled ?? false;
-      }
-    }
-
-    if (viewers?.length) {
-      for (const viewer of viewers) {
-        const { data: viewerTokens } = await supabaseAdmin
-          .from("push_tokens")
-          .select("token, platform")
-          .eq("user_id", viewer.user_id)
-          .eq("is_active", true);
-
-        if (viewerTokens?.length) {
-          const alertTitle = "Family Alert";
-          const alertBody = `${safeViewerReceiverName} has missed their check-in today.`;
-          const payload = {
-            aps: {
-              alert: { title: alertTitle, body: alertBody },
-              sound: "default",
-              "interruption-level": "active" as const,
-              // A viewer cannot stand an escalation down, so this gets the
-              // read-only category rather than URGENT_ALERT's "Call Now".
-              category: "LOCATION_ALERT",
-              "thread-id": `alert-${request_id}`,
-            },
-            checkin_request_id: request_id,
-            receiver_id,
-            type: "viewer_alert",
-          };
-
-          const results = await sendByPlatform(
-            viewerTokens, payload, alertTitle, alertBody,
-            { checkin_request_id: request_id || "", type: "viewer_alert", receiver_id },
-          );
-          await deactivateInvalidTokens(viewerTokens, results, viewer.user_id);
-        }
-
-        // SMS fallback for viewers with phone numbers
-        const { data: viewerUser } = await supabaseAdmin
-          .from("users")
-          .select("phone")
-          .eq("id", viewer.user_id)
-          .single();
-
-        if (viewerSmsEnabled && viewerUser?.phone) {
-          const smsBody = buildEscalationSMS(
-            safeViewerReceiverName,
-            "viewer_alert"
-          );
-          logInfo("Sending viewer escalation SMS", { path: "/escalation-tick", userId: viewer.user_id });
-          const smsResult = await sendSMS(viewerUser.phone, smsBody);
-          if (!smsResult.success) {
-            logError("Viewer escalation SMS failed", smsResult.error, { path: "/escalation-tick", userId: viewer.user_id });
-            await supabaseAdmin.from("notification_log").insert({
-              user_id: viewer.user_id,
-              checkin_request_id: request_id,
-              type: "viewer_alert",
-              status: "failed",
-              error_message: smsResult.error || "SMS send failed",
-            });
-          }
-        }
-
-        await supabaseAdmin.from("notification_log").insert({
-          user_id: viewer.user_id,
-          checkin_request_id: request_id,
-          type: "viewer_alert",
-          status: "sent",
-        });
-      }
-    }
   }
 
+  // Step 3: Alert to all Viewers
+  const { data: viewers, error: viewersError } = await supabaseAdmin
+    .from("family_members")
+    .select("user_id")
+    .eq("family_id", family_id)
+    .eq("role", "viewer")
+    .eq("status", "active");
+  if (viewersError) return lookupFailedResponse(escalation_step);
+  const recipients = (viewers ?? []).map((v: { user_id: string }) => ({ userId: v.user_id, role: "viewer" as const }));
+
+  if (solo) {
+    const friend = sanitizeDisplayName(receiver?.display_name || "Your friend");
+    return await runStep(body, escalation_step, recipients, buildFriendAlert(friend, receiver_id, request_id), true);
+  }
+
+  const name = sanitizeDisplayName(receiver?.display_name || "A family member");
+  const title = "Family Alert";
+  const text = `${name} has missed their check-in today.`;
+  return await runStep(
+    body,
+    escalation_step,
+    recipients,
+    {
+      apns: {
+        aps: {
+          alert: { title, body: text },
+          sound: "default",
+          "interruption-level": "active" as const,
+          // A viewer cannot stand an escalation down, so this gets the
+          // read-only category rather than URGENT_ALERT's "Call Now".
+          category: "LOCATION_ALERT",
+          "thread-id": `alert-${request_id}`,
+        },
+        checkin_request_id: request_id,
+        receiver_id,
+        type: "viewer_alert",
+      },
+      fcm: buildFCMAlertPayload(title, text, {
+        checkin_request_id: request_id || "",
+        type: "viewer_alert",
+        receiver_id,
+      }),
+      sms: buildEscalationSMS(name, "viewer_alert"),
+      email: { kind: "missed_checkin", title, text, receiverName: name, checkinRequestId: request_id },
+    },
+  );
+}
+
+/** The receiver's SMS opt-in covers the owner's alert and the viewers' alike. */
+async function readSmsSetting(receiverId: string, familyId: string): Promise<{ enabled: boolean; failed: boolean }> {
+  const { data: member, error: memberError } = await supabaseAdmin
+    .from("family_members")
+    .select("id")
+    .eq("user_id", receiverId)
+    .eq("family_id", familyId)
+    .maybeSingle();
+  if (!member) return { enabled: false, failed: lookupFailed(memberError) };
+  const { data: settings, error: settingsError } = await supabaseAdmin
+    .from("receiver_settings")
+    .select("sms_escalation_enabled")
+    .eq("family_member_id", member.id)
+    .maybeSingle();
+  return { enabled: settings?.sms_escalation_enabled ?? false, failed: lookupFailed(settingsError) };
+}
+
+/** Send one step, record who it reached, and act on the ones it did not. */
+async function runStep(
+  body: EscalationRequest,
+  step: number,
+  recipients: AlertRecipient[],
+  message: AlertMessage,
+  /** The recipients are a solo user's friends, at step 2 as well as 3. */
+  solo = false,
+  /** Set when the receiver checks in by text. */
+  textTo?: string,
+): Promise<Response> {
+  const { request_id, receiver_id, family_id } = body;
+  const role = step <= 1 ? "receiver" : step === 2 && !solo ? "owner" : "viewer";
+
+  let prior: PriorRow[] = [];
+  if (request_id) {
+    const { data, error } = await supabaseAdmin
+      .from("notification_log")
+      .select("id, user_id, type, status, error_message")
+      .eq("checkin_request_id", request_id)
+      .in("type", ["escalation", "owner_alert", "viewer_alert"]);
+    // Unread, everyone counts as not told: a repeated alert beats a missing one.
+    if (error) logWarn("Could not read earlier alert outcomes", { path: PATH, error: error.message });
+    prior = data ?? [];
+  }
+  const { toSend, alreadyReached, existingRowIds, alreadyEmailed } = planResend(recipients, prior);
+
+  const sms = role === "receiver" || toSend.length === 0
+    ? { enabled: textTo !== undefined, failed: false }
+    : await readSmsSetting(receiver_id, family_id);
+  const sent = await deliverAlert({
+    recipients: toSend,
+    messageFor: () => message,
+    smsEnabled: sms.enabled,
+    checkinRequestId: request_id,
+    existingRowIds,
+    alreadyEmailed,
+    callerReportsFailure: true,
+    textTo,
+    path: PATH,
+  });
+
+  const decision = decideStep({
+    role,
+    recipients: recipients.length,
+    reached: alreadyReached + sent.reached,
+    emailedOnly: sent.emailedOnly,
+    unreachedRetryable: sent.unreachedRetryable,
+    settingsFailed: sms.failed,
+    // In a solo family the owner is who missed it. A step 2 sent before this code was
+    // deployed went to them, and does not mean that anyone else knows.
+    ownerReached: !solo && ownerWasReached(prior),
+  });
+
+  let resend = decision.resend;
+  if (decision.bringForwardViewers && request_id && !(await bringForwardViewers(request_id))) {
+    resend = true;
+  }
+  // Solo step 2 leaves it to the resend or step 3 when they might still get through:
+  // it is reported once, and must not be reported too early.
+  const settled = !solo || step > 2 || !resend;
+  if (decision.nobodyReached && settled && await claimUnreachedReport(request_id)) {
+    logError("Missed check-in: nobody in the family could be alerted", null, {
+      path: PATH,
+      request_id,
+      family_id,
+      viewers: recipients.length,
+    });
+    if (solo) await tellNobodyWasAlerted(receiver_id, recipients.length, PATH);
+  }
+
+  if (resend) return resendResponse(step, "Not everyone could be alerted");
   return new Response(
-    JSON.stringify({ success: true, escalation_step }),
+    JSON.stringify({ success: true, escalation_step: step }),
     { headers: { "Content-Type": "application/json" } }
   );
+}
+
+/**
+ * Make the viewer step due now. False when the update failed.
+ *
+ * Only while the request is still waiting on step 2: on a resend the viewers may
+ * have been told already, and escalation_tick would take an early clock at step 3
+ * as the cue to close the request. A null clock means the owner stood the
+ * escalation down, and gt() leaves it null.
+ */
+async function bringForwardViewers(requestId: string): Promise<boolean> {
+  const now = new Date().toISOString();
+  const { error } = await supabaseAdmin
+    .from("checkin_requests")
+    .update({ next_escalation_at: now })
+    .eq("id", requestId)
+    .eq("status", "pending")
+    .eq("escalation_step", 2)
+    .gt("next_escalation_at", now);
+  if (error) logWarn("Could not bring the viewer alert forward", { path: PATH, error: error.message });
+  return !error;
+}
+
+/**
+ * True for the first caller per request. Only a duplicate key means it was
+ * already reported; any other failure, including the table not existing before
+ * migration 00057, still reports.
+ */
+async function claimUnreachedReport(requestId: string | undefined): Promise<boolean> {
+  if (!requestId) return true;
+  const { error } = await supabaseAdmin
+    .from("unreached_requests")
+    .insert({ checkin_request_id: requestId });
+  return error?.code !== "23505";
 }

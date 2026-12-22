@@ -169,6 +169,11 @@ actor FamilyService {
     /// who opened the app offline was shown the owner's screens. Only a
     /// successful, empty answer means nil now.
     func getCurrentUserRole() async throws -> UserRole? {
+        try await getCurrentHome()?.role
+    }
+
+    /// `getCurrentUserRole()`, plus who checks in to the family of an owner.
+    func getCurrentHome() async throws -> UserHome? {
         // A session that can't be loaded (offline with an expired access token)
         // is a failed lookup, not "no family".
         let session = try await supabase.auth.session
@@ -178,14 +183,17 @@ actor FamilyService {
         // same account was invited into another family for testing).
         let ownedFamilies: [Family] = try await supabase
             .from("families")
-            .select("id")
+            // Whole rows: `Family` can't be decoded from the id alone, so asking for
+            // only that failed for every owner. The earliest, as in `getFamily()`.
+            .select()
             .eq("owner_id", value: session.user.id.uuidString)
+            .order("created_at", ascending: true)
             .limit(1)
             .execute()
             .value
 
-        if !ownedFamilies.isEmpty {
-            return .owner
+        if let owned = ownedFamilies.first {
+            return UserHome(role: .owner, familyMode: owned.mode ?? .family)
         }
 
         let members: [FamilyMember] = try await supabase
@@ -193,11 +201,118 @@ actor FamilyService {
             .select()
             .eq("user_id", value: session.user.id.uuidString)
             .eq("status", value: MemberStatus.active.rawValue)
+            // The enum's order is owner, receiver, viewer. Someone who checks in to one
+            // family and gets alerts about another needs the check-in screen.
+            .order("role")
             .limit(1)
             .execute()
             .value
 
-        return members.first?.role
+        return members.first.map { UserHome(role: $0.role) }
+    }
+
+    // MARK: - 'For myself' (solo families)
+
+    private struct SetFamilyModeParams: Encodable {
+        let p_family_id: String
+        let p_mode: String
+        let p_checkin_time: String?
+        let p_timezone: String?
+    }
+
+    /// Owner only. Starting solo sets their own daily schedule, with alerts on;
+    /// repeating it only changes the time. Leaving turns their check-ins off and
+    /// removes the viewers the paid plan doesn't cover.
+    func setFamilyMode(
+        _ mode: FamilyMode, familyId: UUID, checkinTime: String? = nil, timezone: String? = nil
+    ) async throws -> FamilyModeStatus {
+        try await supabase
+            .rpc("set_family_mode", params: SetFamilyModeParams(
+                p_family_id: familyId.uuidString,
+                p_mode: mode.rawValue,
+                p_checkin_time: checkinTime,
+                p_timezone: timezone
+            ))
+            .execute()
+            .value
+    }
+
+    func familyModeStatus(familyId: UUID) async throws -> FamilyModeStatus {
+        try await supabase
+            .rpc("family_mode_status", params: ["p_family_id": familyId.uuidString])
+            .execute()
+            .value
+    }
+
+    /// The signed-in user's own check-in settings in this family.
+    func ownReceiverSettings(familyId: UUID) async throws -> ReceiverSettings {
+        let session = try await supabase.auth.session
+        let members: [FamilyMember] = try await supabase
+            .from("family_members")
+            .select()
+            .eq("user_id", value: session.user.id.uuidString)
+            .eq("family_id", value: familyId.uuidString)
+            .limit(1)
+            .execute()
+            .value
+        guard let member = members.first else { throw FamilyError.familyNotFound }
+        return try await supabase
+            .from("receiver_settings")
+            .select()
+            .eq("family_member_id", value: member.id.uuidString)
+            .single()
+            .execute()
+            .value
+    }
+
+    /// Returns the saved row, so an update that matched nothing throws instead of
+    /// passing for a success.
+    func updateReceiverSettings(id: UUID, updates: [String: String]) async throws -> ReceiverSettings {
+        try await supabase
+            .from("receiver_settings")
+            .update(updates)
+            .eq("id", value: id.uuidString)
+            .select()
+            .single()
+            .execute()
+            .value
+    }
+
+    // MARK: - People who get alerts (POST /family-viewers, owner only)
+
+    func viewers(familyId: UUID) async throws -> FamilyViewerList {
+        try await EdgeFunctionsClient.invoke(
+            "family-viewers",
+            body: ["action": "list", "family_id": familyId.uuidString]
+        )
+    }
+
+    /// Records the invite and returns the text for the user's phone to send.
+    func inviteViewer(familyId: UUID, name: String, phone: String) async throws -> InviteDetails {
+        let response: ViewerInviteResponse = try await EdgeFunctionsClient.invoke(
+            "family-viewers",
+            body: ["action": "invite", "family_id": familyId.uuidString, "name": name, "phone": phone]
+        )
+        return InviteDetails(
+            phone: phone,
+            message: response.inviteMessage,
+            pairingCode: response.pairingCode,
+            inviteLink: response.inviteLink
+        )
+    }
+
+    func revokeViewerInvite(familyId: UUID, inviteId: UUID) async throws {
+        try await EdgeFunctionsClient.invoke(
+            "family-viewers",
+            body: ["action": "revoke_invite", "family_id": familyId.uuidString, "invite_id": inviteId.uuidString]
+        )
+    }
+
+    func removeViewer(familyId: UUID, userId: UUID) async throws {
+        try await EdgeFunctionsClient.invoke(
+            "family-viewers",
+            body: ["action": "remove", "family_id": familyId.uuidString, "user_id": userId.uuidString]
+        )
     }
 
     func getFamilyMembers(familyId: UUID) async throws -> [FamilyMember] {
@@ -289,6 +404,9 @@ actor FamilyService {
 
     /// Accept an invite link. Returns what the server says about the family
     /// joined (both fields are nil against an older backend).
+    ///
+    /// `accepts_viewer`, here and below: this build opens the viewer home for a viewer
+    /// invite. Without it the server refuses those and asks for an app update.
     @discardableResult
     func acceptInvite(token: String) async throws -> JoinDetails {
         let response: JoinDetailsResponse = try await EdgeFunctionsClient.invoke(
@@ -297,9 +415,14 @@ actor FamilyService {
                 "action": "accept",
                 "token": token,
                 "timezone": TimeZone.current.identifier,
+                "accepts_viewer": "true",
             ]
         )
-        return JoinDetails(checkinTime: response.checkinTime, ownerName: response.ownerName)
+        return JoinDetails(
+            checkinTime: response.checkinTime,
+            ownerName: response.ownerName,
+            role: UserRole(joinedAs: response.role)
+        )
     }
 
     /// Redeem a 6-digit pairing code (iPad / alternate-device setup).
@@ -307,7 +430,7 @@ actor FamilyService {
     func redeemPairingCode(_ code: String) async throws -> RedeemCodeResponse {
         try await EdgeFunctionsClient.invoke(
             "redeem-code",
-            body: ["code": code, "timezone": TimeZone.current.identifier]
+            body: ["code": code, "timezone": TimeZone.current.identifier, "accepts_viewer": "true"]
         )
     }
 
@@ -318,7 +441,7 @@ actor FamilyService {
         // local time from the first day (optional field; older servers ignore it).
         let data: AutoJoinResponse = try await EdgeFunctionsClient.invoke(
             "auto-join",
-            body: ["timezone": TimeZone.current.identifier]
+            body: ["timezone": TimeZone.current.identifier, "accepts_viewer": "true"]
         )
 
         // A match with no family_id is not actionable — emitting an empty string
@@ -450,18 +573,21 @@ struct AutoJoinResult {
     var ownerName: String? = nil
 }
 
-/// What a successful join tells the receiver's onboarding screen.
+/// What a successful join tells the onboarding screen.
 struct JoinDetails {
     let checkinTime: String?
     let ownerName: String?
+    let role: UserRole
 }
 
 /// Raw decode of a successful invite-receiver accept.
 struct JoinDetailsResponse: Decodable {
     let checkinTime: String?
     let ownerName: String?
+    let role: String?
 
     enum CodingKeys: String, CodingKey {
+        case role
         case checkinTime = "checkin_time"
         case ownerName = "owner_name"
     }

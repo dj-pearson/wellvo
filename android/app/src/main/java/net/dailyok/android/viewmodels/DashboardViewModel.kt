@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.PostgresAction
@@ -25,6 +26,8 @@ import net.dailyok.android.data.models.CheckIn
 import net.dailyok.android.data.models.Family
 import net.dailyok.android.data.models.Mood
 import net.dailyok.android.data.models.MemberStatus
+import net.dailyok.android.data.models.PromptDelivery
+import net.dailyok.android.data.models.UnreachedPrompt
 import net.dailyok.android.data.models.UserRole
 import net.dailyok.android.data.models.DailyOKAlert
 import net.dailyok.android.data.models.emoji
@@ -62,7 +65,9 @@ data class ReceiverStatusCard(
     val hasNotificationsEnabled: Boolean,
     val checkedInTime: String?,
     val locationLabel: String?,
-    val kidResponseType: String?
+    val kidResponseType: String?,
+    /** As saved; null when unknown. */
+    val phone: String? = null
 )
 
 @Immutable
@@ -107,6 +112,9 @@ class DashboardViewModel @Inject constructor(
 
     private val _successMessage = MutableStateFlow<String?>(null)
     val successMessage: StateFlow<String?> = _successMessage.asStateFlow()
+
+    private val _unreachedPrompt = MutableStateFlow<UnreachedPrompt?>(null)
+    val unreachedPrompt: StateFlow<UnreachedPrompt?> = _unreachedPrompt.asStateFlow()
 
     private val _sendingCheckInFor = MutableStateFlow<Set<String>>(emptySet())
     val sendingCheckInFor: StateFlow<Set<String>> = _sendingCheckInFor.asStateFlow()
@@ -190,7 +198,8 @@ class DashboardViewModel @Inject constructor(
                         hasNotificationsEnabled = receiver.userId in allTokens,
                         checkedInTime = todayCheckIn?.checkedInAt,
                         locationLabel = todayCheckIn?.locationLabel,
-                        kidResponseType = todayCheckIn?.kidResponseType
+                        kidResponseType = todayCheckIn?.kidResponseType,
+                        phone = receiver.user?.phone
                     )
                 }
 
@@ -214,13 +223,18 @@ class DashboardViewModel @Inject constructor(
 
     fun sendOnDemandCheckIn(receiverId: String) {
         val familyId = _family.value?.id ?: return
-        val receiverName = _receiverCards.value.find { it.id == receiverId }?.name ?: "receiver"
+        val card = _receiverCards.value.find { it.id == receiverId }
+        val receiverName = card?.name ?: "receiver"
         viewModelScope.launch {
             _sendingCheckInFor.value = _sendingCheckInFor.value + receiverId
             try {
-                checkInService.sendOnDemandCheckIn(familyId = familyId, receiverId = receiverId)
+                val delivery = checkInService.sendOnDemandCheckIn(familyId = familyId, receiverId = receiverId)
                 analyticsService.track(AnalyticsService.ON_DEMAND_SENT)
-                _successMessage.value = "Check-in request sent to $receiverName"
+                if (delivery == PromptDelivery.Sent) {
+                    _successMessage.value = "Check-in request sent to $receiverName"
+                } else {
+                    _unreachedPrompt.value = UnreachedPrompt(receiverName, card?.phone, delivery)
+                }
                 _cooldownUntil.value = _cooldownUntil.value + (receiverId to (System.currentTimeMillis() + 60_000))
             } catch (e: Exception) {
                 _errorMessage.value = e.message ?: "Failed to send check-in request."
@@ -228,6 +242,10 @@ class DashboardViewModel @Inject constructor(
                 _sendingCheckInFor.value = _sendingCheckInFor.value - receiverId
             }
         }
+    }
+
+    fun dismissUnreachedPrompt() {
+        _unreachedPrompt.value = null
     }
 
     fun clearSuccessMessage() {
@@ -273,15 +291,15 @@ class DashboardViewModel @Inject constructor(
             // covers urgent / pattern banners.
             val checkinsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
                 table = "checkins"
-                filter = "family_id=eq.$familyId"
+                filter("family_id", FilterOperator.EQ, familyId)
             }
             val requestsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
                 table = "checkin_requests"
-                filter = "family_id=eq.$familyId"
+                filter("family_id", FilterOperator.EQ, familyId)
             }
             val alertsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
                 table = "alerts"
-                filter = "family_id=eq.$familyId"
+                filter("family_id", FilterOperator.EQ, familyId)
             }
 
             val reload: () -> Unit = {

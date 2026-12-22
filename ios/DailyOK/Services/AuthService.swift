@@ -170,6 +170,16 @@ actor AuthService {
             .execute()
     }
 
+    /// Save the signed-in user's own name.
+    func updateDisplayName(_ name: String) async throws {
+        let session = try await supabase.auth.session
+        try await supabase
+            .from("users")
+            .update(["display_name": name])
+            .eq("id", value: session.user.id.uuidString)
+            .execute()
+    }
+
     /// Check if the current user has an Apple identity linked.
     func hasLinkedAppleID() async -> Bool {
         guard let session = try? await supabase.auth.session else { return false }

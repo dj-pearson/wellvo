@@ -5,8 +5,21 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.postgrest
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 import net.dailyok.android.data.models.CheckIn
+import net.dailyok.android.data.models.CheckInRequest
+import net.dailyok.android.data.models.CheckInRequestStatus
+import net.dailyok.android.data.models.PromptDelivery
+import net.dailyok.android.data.models.UrgentKind
+import net.dailyok.android.data.models.UrgentSendResult
 import net.dailyok.android.network.ApiService
 import net.dailyok.android.network.CheckInResponseRequest
 import net.dailyok.android.network.ConfirmDeliveryRequest
@@ -25,6 +38,12 @@ class CheckInService @Inject constructor(
     private val supabase: SupabaseClient,
     private val apiService: ApiService
 ) {
+    /** The signed-in user, loading the stored session first when running in the background. */
+    suspend fun currentUserId(): String? {
+        apiService.ensureSession()
+        return supabase.auth.currentUserOrNull()?.id
+    }
+
     suspend fun checkIn(
         familyId: String,
         receiverId: String,
@@ -35,7 +54,8 @@ class CheckInService @Inject constructor(
         longitude: Double? = null,
         locationAccuracy: Double? = null,
         kidResponseType: String? = null,
-        occurredAt: String? = null
+        occurredAt: String? = null,
+        slotKey: String? = null
     ): String {
         try {
             // Pass both the request id (if responding to a scheduled/on-demand
@@ -53,7 +73,8 @@ class CheckInService @Inject constructor(
                     longitude = longitude,
                     locationAccuracyMeters = locationAccuracy,
                     kidResponseType = kidResponseType,
-                    occurredAt = occurredAt
+                    occurredAt = occurredAt,
+                    slotKey = slotKey
                 )
             )
         } catch (e: DailyOKError) {
@@ -70,7 +91,8 @@ class CheckInService @Inject constructor(
         latitude: Double? = null,
         longitude: Double? = null,
         locationAccuracy: Double? = null,
-        batteryLevel: Double? = null
+        batteryLevel: Double? = null,
+        slotKey: String? = null
     ): String {
         try {
             return apiService.processCheckinResponse(
@@ -81,13 +103,62 @@ class CheckInService @Inject constructor(
                     longitude = longitude,
                     locationAccuracyMeters = locationAccuracy,
                     responseType = responseType,
-                    batteryLevel = batteryLevel
+                    batteryLevel = batteryLevel,
+                    slotKey = slotKey
                 )
             )
         } catch (e: DailyOKError) {
             throw e
         } catch (e: Exception) {
             throw DailyOKError.Unknown(e.message ?: "Failed to respond to check-in.")
+        }
+    }
+
+    /**
+     * Ask the family for help or a call. Goes to process-checkin-response even
+     * when today's check-in is done: that is what alerts them; writing to the
+     * check-in row alerts nobody. Pass [requestId] for a notification answer, or
+     * [familyId] and [receiverId] from inside the app.
+     */
+    suspend fun sendUrgentResponse(
+        kind: UrgentKind,
+        requestId: String? = null,
+        familyId: String? = null,
+        receiverId: String? = null,
+        source: String = "app",
+        kidResponseType: String? = null,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationAccuracy: Double? = null,
+        batteryLevel: Double? = null,
+        slotKey: String? = null,
+        maxAttempts: Int = 3
+    ): UrgentSendResult {
+        try {
+            val body = apiService.processCheckinResponse(
+                CheckInResponseRequest(
+                    requestId = requestId,
+                    receiverId = receiverId,
+                    familyId = familyId,
+                    source = source,
+                    latitude = latitude,
+                    longitude = longitude,
+                    locationAccuracyMeters = locationAccuracy,
+                    kidResponseType = kidResponseType,
+                    responseType = kind.responseType,
+                    batteryLevel = batteryLevel,
+                    slotKey = slotKey
+                ),
+                timeoutMs = URGENT_TIMEOUT_MS,
+                maxAttempts = maxAttempts
+            )
+            return parseUrgentResult(body)
+        } catch (e: DailyOKError) {
+            throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw DailyOKError.Unknown(e.message ?: "Failed to send your request.")
         }
     }
 
@@ -101,10 +172,10 @@ class CheckInService @Inject constructor(
         }
     }
 
-    suspend fun sendOnDemandCheckIn(familyId: String, receiverId: String): String {
+    suspend fun sendOnDemandCheckIn(familyId: String, receiverId: String): PromptDelivery {
         try {
-            return apiService.onDemandCheckin(
-                OnDemandCheckinRequest(receiverId = receiverId, familyId = familyId)
+            return parsePromptDelivery(
+                apiService.onDemandCheckin(OnDemandCheckinRequest(receiverId = receiverId, familyId = familyId))
             )
         } catch (e: DailyOKError) {
             throw e
@@ -137,6 +208,10 @@ class CheckInService @Inject constructor(
                     filter { eq("family_id", familyId) }
                     filter { gte("checked_in_at", startISO) }
                     filter { lt("checked_in_at", endISO) }
+                    // A day can hold a row per window; the newest is the one
+                    // just made, which mood and place labels are written to.
+                    order("checked_in_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                    limit(1)
                 }
                 .decodeSingleOrNull<CheckIn>()
 
@@ -204,19 +279,32 @@ class CheckInService @Inject constructor(
         }
     }
 
-    suspend fun getTodayPendingRequest(receiverId: String, familyId: String): net.dailyok.android.data.models.CheckInRequest? {
+    /**
+     * The newest request from today that an "I'm OK" would still answer: one that
+     * is pending, or a scheduled window already marked missed. A missed day-level
+     * request doesn't count once there is a check-in, because the server answers
+     * a second one with the first. Null when there is none or it can't be read.
+     */
+    suspend fun latestOpenRequest(receiverId: String, familyId: String, timezone: String? = null): CheckInRequest? {
         try {
-            val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+            val zone = try {
+                timezone?.let { ZoneId.of(it) } ?: ZoneId.systemDefault()
+            } catch (_: Exception) { ZoneId.systemDefault() }
+            val startOfDay = LocalDate.now(zone).atStartOfDay(zone).toInstant()
             return supabase.postgrest.from("checkin_requests")
                 .select {
                     filter { eq("receiver_id", receiverId) }
                     filter { eq("family_id", familyId) }
-                    filter { eq("status", "pending") }
-                    filter { gte("created_at", "${today}T00:00:00") }
+                    filter { isIn("status", listOf("pending", "missed")) }
+                    filter { gte("created_at", startOfDay.toString()) }
+                    order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
                 }
-                .decodeSingleOrNull()
+                .decodeList<CheckInRequest>()
+                .firstOrNull { it.status == CheckInRequestStatus.Pending || it.slotKey != null }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            null
+            return null
         }
     }
 
@@ -288,13 +376,39 @@ class CheckInService @Inject constructor(
     }
 
     companion object {
+        /** The server texts, calls and pushes before it answers, which can take most of this. */
+        const val URGENT_TIMEOUT_MS = 30_000L
+
+        private val json = Json { ignoreUnknownKeys = true }
+
+        /** Lenient: an unreadable check-in row must not turn a delivered alert into a failure. */
+        internal fun parseUrgentResult(body: String): UrgentSendResult {
+            val answer = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+            return UrgentSendResult(
+                alerted = (answer?.get("alerted") as? JsonPrimitive)?.booleanOrNull,
+                checkIn = answer?.get("checkin")?.let {
+                    runCatching { json.decodeFromJsonElement<CheckIn>(it) }.getOrNull()
+                }
+            )
+        }
+
+        /** Lenient: the server made the request, so an answer without the field is not a failure. */
+        internal fun parsePromptDelivery(body: String): PromptDelivery {
+            val answer = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+            return PromptDelivery.from(
+                deviceReached = (answer?.get("device_reached") as? JsonPrimitive)?.booleanOrNull,
+                channel = (answer?.get("channel") as? JsonPrimitive)?.contentOrNull
+            )
+        }
+
+        /** 0.0 to 1.0, the range the server accepts; anything else is a 400. */
         fun getBatteryLevel(context: Context): Double? {
             val intentFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
             val batteryStatus = context.registerReceiver(null, intentFilter) ?: return null
             val level = batteryStatus.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
             val scale = batteryStatus.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-            if (level == -1 || scale == -1) return null
-            return level.toDouble() / scale.toDouble() * 100.0
+            if (level < 0 || scale <= 0) return null
+            return (level.toDouble() / scale.toDouble()).coerceIn(0.0, 1.0)
         }
     }
 }

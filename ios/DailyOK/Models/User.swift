@@ -13,6 +13,13 @@ enum UserRole: String, Codable, CaseIterable {
         let raw = try decoder.singleValueContainer().decode(String.self)
         self = UserRole(rawValue: raw) ?? .viewer
     }
+
+    /// The home for someone who just joined, from the role the server answered
+    /// with. A missing role means a server from before viewer invites (TOP-024),
+    /// when every invite was for a receiver.
+    init(joinedAs raw: String?) {
+        self = raw.flatMap(UserRole.init(rawValue:)) ?? .receiver
+    }
 }
 
 enum MemberStatus: String, Codable {

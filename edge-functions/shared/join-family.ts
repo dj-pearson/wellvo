@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "./supabase.ts";
 import { logError } from "./logger.ts";
+import { moveToApp } from "./text-checkins.ts";
 
 /**
  * The outcome of redeeming an invite, from the `redeem_invite` RPC (00054).
@@ -45,7 +46,10 @@ export async function redeemInvite(
     logError("redeem_invite failed", error, { userId });
     return { status: "error" };
   }
-  return data as JoinResult;
+  const result = data as JoinResult;
+  // Someone who checked in by text has the app now (TOP-015).
+  if (result.status === "already_member") await moveToApp(result.family_id, userId);
+  return result;
 }
 
 /** PostgREST "function not found" (PGRST202) or Postgres 42883. */
@@ -121,5 +125,32 @@ async function legacyRedeemInvite(
   };
 }
 
-export const LIMIT_REACHED_MESSAGE =
-  "This family has no free receiver slots. Ask the person who invited you to upgrade their plan or remove someone first.";
+/** Shown to the person joining; `role` is the invite's. */
+export function limitReachedMessage(role: string): string {
+  return role === "viewer"
+    ? "This family already has as many people getting alerts as its plan allows. Ask the person who invited you to upgrade their plan or remove someone first."
+    : "This family has no free receiver slots. Ask the person who invited you to upgrade their plan or remove someone first.";
+}
+
+/**
+ * Why this app may not redeem this invite, or null when it may. Check before
+ * redeemInvite, so that a refused invite stays open.
+ *
+ * iOS builds from before TOP-024 open the check-in screen for everyone who joins,
+ * whatever role the answer names. A friend who should get alerts would be told to
+ * check in every day, until they next start the app. So an app says
+ * `accepts_viewer: true` (or "true": the iOS client sends strings) once it opens the
+ * right screen. Older ones show `error` as it is, in the link and in the code screen,
+ * and can use the same invite after an update. Send it with a 403: they take a 409 as
+ * joined, and count a 400 as a mistyped code.
+ */
+export function joinRefusal(
+  role: string,
+  client: { accepts_viewer?: unknown },
+): { error: string; reason: string } | null {
+  if (role !== "viewer" || String(client.accepts_viewer) === "true") return null;
+  return {
+    error: "This invite is for getting alerts, and your version of Daily OK can't open it yet. Update the app, then use the same invite again.",
+    reason: "update_required",
+  };
+}

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,12 +78,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import net.dailyok.android.R
 import androidx.hilt.navigation.compose.hiltViewModel
 import net.dailyok.android.ui.components.AmbientBackground
 import net.dailyok.android.ui.components.AmbientTone
 import net.dailyok.android.ui.components.GlassCard
-import net.dailyok.android.ui.screens.onboarding.FirstReceiverWalkthroughSheet
+import net.dailyok.android.ui.screens.onboarding.FirstReceiverWalkthrough
+import net.dailyok.android.ui.screens.onboarding.OWNER_SETUP_AVAILABLE
 import net.dailyok.android.ui.theme.DailyOKElevation
 import net.dailyok.android.ui.theme.DailyOKGlass
 import net.dailyok.android.ui.theme.DailyOKGlassStyle
@@ -129,7 +132,8 @@ fun DashboardScreen(
     viewModel: DashboardViewModel,
     userId: String,
     modifier: Modifier = Modifier,
-    isViewer: Boolean = false
+    isViewer: Boolean = false,
+    familyViewModel: FamilyViewModel = hiltViewModel()
 ) {
     val receiverCards by viewModel.receiverCards.collectAsState()
     val weeklySummary by viewModel.weeklySummary.collectAsState()
@@ -137,6 +141,7 @@ fun DashboardScreen(
     val isLoading by viewModel.isLoading.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
     val successMessage by viewModel.successMessage.collectAsState()
+    val unreachedPrompt by viewModel.unreachedPrompt.collectAsState()
     val sendingCheckInFor by viewModel.sendingCheckInFor.collectAsState()
     val cooldownUntil by viewModel.cooldownUntil.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -145,7 +150,6 @@ fun DashboardScreen(
     // Walkthrough state — auto-launches once on first empty Dashboard load,
     // and is re-openable via the empty state's "Get Started" CTA.
     var showWalkthrough by remember { mutableStateOf(false) }
-    val familyViewModel: FamilyViewModel = hiltViewModel()
     LaunchedEffect(userId) { familyViewModel.loadFamily(userId) }
 
     LaunchedEffect(userId) {
@@ -200,11 +204,11 @@ fun DashboardScreen(
             }
         ) {
             when {
-                isLoading && receiverCards.isEmpty -> {
+                isLoading && receiverCards.isEmpty() -> {
                     net.dailyok.android.ui.components.DashboardSkeletonView()
                 }
 
-                receiverCards.isEmpty && !isLoading && errorMessage != null -> {
+                receiverCards.isEmpty() && !isLoading && errorMessage != null -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -239,12 +243,13 @@ fun DashboardScreen(
                     }
                 }
 
-                receiverCards.isEmpty && !isLoading -> {
+                receiverCards.isEmpty() && !isLoading -> {
                     // Auto-present the walkthrough once when the owner lands on
                     // an empty Dashboard for the first time. The CTA below stays
                     // available for re-opens after dismissal.
+                    val canWalkThrough = OWNER_SETUP_AVAILABLE && !isViewer
                     LaunchedEffect(Unit) {
-                        if (!isViewer) {
+                        if (canWalkThrough) {
                             val prefs = context.getSharedPreferences(
                                 "dailyok_prefs",
                                 android.content.Context.MODE_PRIVATE
@@ -257,7 +262,7 @@ fun DashboardScreen(
                         }
                     }
                     EmptyState(
-                        showCta = !isViewer,
+                        showCta = canWalkThrough,
                         onGetStarted = { showWalkthrough = true }
                     )
                 }
@@ -315,8 +320,10 @@ fun DashboardScreen(
         )
     }
 
+    unreachedPrompt?.let { UnreachedPromptDialog(it, onDismiss = viewModel::dismissUnreachedPrompt) }
+
     if (showWalkthrough) {
-        FirstReceiverWalkthroughSheet(
+        FirstReceiverWalkthrough(
             viewModel = familyViewModel,
             onDismiss = { showWalkthrough = false },
             onInviteSent = { viewModel.loadDashboard(userId) }
@@ -332,7 +339,8 @@ private fun EmptyState(
     net.dailyok.android.ui.components.EmptyStateView(
         icon = Icons.Default.PersonAdd,
         title = "Add Your First Family Member",
-        body = "We'll walk you through it — takes about a minute.",
+        body = if (showCta) "We'll walk you through it — takes about a minute."
+            else stringResource(R.string.dashboard_no_receivers_body),
         primaryActionLabel = if (showCta) stringResource(R.string.onboarding_get_started) else null,
         onPrimaryAction = if (showCta) onGetStarted else null
     )
@@ -605,7 +613,7 @@ private fun ReceiverTimelineComposable(card: ReceiverStatusCard) {
                         Text(
                             text = formatTimeShort(card.checkedInTime),
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = androidx.compose.ui.unit.sp(9)
+                                fontSize = 9.sp
                             ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
@@ -666,7 +674,7 @@ private fun AlertsBanner(alerts: List<DailyOKAlert>, onDismiss: (DailyOKAlert) -
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        val driftHours = alert.data?.get("drift_hours")
+                        val driftHours = alert.driftHours
                         if (driftHours != null) {
                             Text(
                                 text = "Shifted by ${"%.1f".format(driftHours)} hours",

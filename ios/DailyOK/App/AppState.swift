@@ -11,6 +11,8 @@ final class AppState: ObservableObject {
     }
     @Published var pendingAutoJoin: AutoJoinResult?
     @Published var currentUserRole: UserRole?
+    /// Who checks in to an owner's family. Means nothing for the other roles.
+    @Published var familyMode: FamilyMode = .family
 
     /// Where launch routing stands on `currentUserRole`.
     ///
@@ -26,6 +28,8 @@ final class AppState: ObservableObject {
     @Published var roleResolution: RoleResolution = .resolving
     @Published var selectedTab: AppTab = .dashboard
     @Published var isOnboarding: Bool = false
+    /// 'For myself' setup is open.
+    @Published var isSettingUpSolo: Bool = false
     @Published var showPairingCodeEntry: Bool = false
 
     /// Set when the launch/resume pin probe finds a genuine certificate
@@ -94,6 +98,46 @@ final class AppState: ObservableObject {
         } else {
             UserDefaults.standard.removeObject(forKey: key)
         }
+    }
+
+    /// Its own key: the cached role keeps the values older builds wrote and read.
+    private static let cachedFamilyModeKeyPrefix = "dailyok.cachedFamilyMode."
+
+    /// `.family` when nothing was cached, so an owner who upgrades keeps their tabs.
+    func cachedFamilyMode(for userId: UUID) -> FamilyMode {
+        UserDefaults.standard.string(forKey: Self.cachedFamilyModeKeyPrefix + userId.uuidString)
+            .flatMap(FamilyMode.init(rawValue:)) ?? .family
+    }
+
+    /// Caches both, so an old "solo" can't outlive a change of role.
+    func cacheHome(role: UserRole?, familyMode: FamilyMode, for userId: UUID) {
+        cacheRole(role, for: userId)
+        let key = Self.cachedFamilyModeKeyPrefix + userId.uuidString
+        if role == .owner {
+            UserDefaults.standard.set(familyMode.rawValue, forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    /// Mode first, so that a solo user never passes through the owner's tabs.
+    func open(_ home: UserHome) {
+        familyMode = home.familyMode
+        currentUserRole = home.role
+    }
+
+    /// The screen for a signed-in user.
+    var home: AppHome {
+        AppHome.resolve(
+            role: currentUserRole,
+            familyMode: familyMode,
+            resolution: roleResolution,
+            inviteToken: pendingInviteToken,
+            hasAutoJoin: pendingAutoJoin != nil,
+            isEnteringCode: showPairingCodeEntry,
+            isOnboarding: isOnboarding,
+            isSettingUpSolo: isSettingUpSolo
+        )
     }
 
     enum AppTab: Int, CaseIterable {

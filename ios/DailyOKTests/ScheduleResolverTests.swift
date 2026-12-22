@@ -173,6 +173,26 @@ final class ScheduleResolverTests: XCTestCase {
         XCTAssertNil(ReceiverViewModel.currentSlotKey(for: s, now: date("2026-06-10T07:50:00Z"), calendar: utc))
     }
 
+    func testALateAnswerIsForTheWindowThatAskedNotTheNextOne() {
+        let s = makeMultiTimeSettings(multiTimes: ["wed": ["08:00", "12:00", "16:00"]])
+        func request(_ createdAt: String, slot: String?) -> CheckInRequest {
+            CheckInRequest(
+                id: UUID(), familyId: UUID(), receiverId: UUID(), requestedBy: UUID(),
+                type: .scheduled, status: .missed, createdAt: date(createdAt), respondedAt: nil,
+                escalationStep: 0, nextEscalationAt: nil, slotKey: slot
+            )
+        }
+        let now = date("2026-06-10T14:30:00Z")
+        func slot(_ open: CheckInRequest?) -> String? {
+            ReceiverViewModel.answeredSlotKey(settings: s, openRequest: open, now: now)
+        }
+        XCTAssertEqual(slot(request("2026-06-10T12:00:00Z", slot: "12:00")), "12:00")
+        // Nothing says which window: the closest one, as before.
+        XCTAssertEqual(slot(nil), "16:00")
+        XCTAssertEqual(slot(request("2026-06-10T14:00:00Z", slot: nil)), "16:00")
+        XCTAssertEqual(slot(request("2026-06-09T12:00:00Z", slot: "12:00")), "16:00", "yesterday's window")
+    }
+
     // MARK: - US-IOS110: DST + non-UTC coverage
 
     private var newYork: Calendar {

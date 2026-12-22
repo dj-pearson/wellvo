@@ -143,8 +143,8 @@ describe("Full E2E Flow: Receiver Urgent Response", () => {
     });
 
     expect(res.ok).toBe(true);
-    // Duplicate prevention may return existing daily check-in with "ok"
-    expect(["ok", "call_me"]).toContain(res.data.checkin.response_type);
+    // The earlier "ok" does not stand in for a request to call.
+    expect(res.data.checkin.response_type).toBe("call_me");
   });
 
   it("Receiver sends check-in with mood and location", async () => {

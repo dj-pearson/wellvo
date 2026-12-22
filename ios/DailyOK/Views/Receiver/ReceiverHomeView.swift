@@ -1,6 +1,10 @@
 import SwiftUI
 
 struct ReceiverHomeView: View {
+    /// Set for someone who checks in for themselves: adds their schedule and
+    /// friends, and changes the words. When the button shows is the same for all.
+    private let solo: SoloHomeViewModel?
+
     @StateObject private var viewModel = ReceiverViewModel()
     @EnvironmentObject var authViewModel: AuthViewModel
     @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -16,12 +20,17 @@ struct ReceiverHomeView: View {
     @State private var showSignOutConfirmation = false
     @State private var showCelebration = false
     @State private var showHealthSharing = false
+    @State private var showUrgentHelp = false
     @ScaledMetric(relativeTo: .largeTitle) private var buttonDiameter: CGFloat = 200
     @ScaledMetric(relativeTo: .title) private var tapIconSize: CGFloat = 40
     @ScaledMetric(relativeTo: .title) private var tapTextSize: CGFloat = 28
     /// Width of the scroll view, measured so the check-in button can be capped
     /// to the screen at accessibility text sizes. 0 until first layout.
     @State private var availableWidth: CGFloat = 0
+
+    init(solo: SoloHomeViewModel? = nil) {
+        self.solo = solo
+    }
 
     private var isKidMode: Bool {
         viewModel.receiverMode == .kid
@@ -87,6 +96,11 @@ struct ReceiverHomeView: View {
                         .accessibilityLabel(viewModel.pendingOfflineCount > 0
                             ? String(localized: "Offline. \(viewModel.pendingOfflineCount) check-ins pending sync.", comment: "VoiceOver: offline banner with queued check-in count (plural)")
                             : String(localized: "You are offline", comment: "VoiceOver: offline banner, nothing queued"))
+                    }
+
+                    if let solo {
+                        SoloAlertBanner(viewModel: solo)
+                            .padding(.horizontal)
                     }
 
                     Spacer().frame(height: 20)
@@ -158,10 +172,22 @@ struct ReceiverHomeView: View {
                         .padding(.horizontal)
                     }
 
+                    if let solo {
+                        SoloHomeCard(viewModel: solo) {
+                            Task { await viewModel.loadStatus() }
+                        }
+                        .padding(.horizontal)
+                    }
+
                     Spacer().frame(height: 20)
                 }
                 .padding()
                 .readableContentWidth()
+            }
+            // Pinned below the scrolling content, so it is always on screen and
+            // never sits beside the I'm OK button.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                needHelpBar
             }
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.width
@@ -259,6 +285,8 @@ struct ReceiverHomeView: View {
         // screen reflects the true state instead of stale "please check in" UI.
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
+                // The sheet can be left open on "Sent" for hours.
+                viewModel.clearSentRequest(olderThan: ReceiverViewModel.urgentSentDisplaySeconds)
                 Task { await viewModel.loadStatus() }
             }
         }
@@ -271,6 +299,10 @@ struct ReceiverHomeView: View {
         // Checked in from a notification while this screen was up: show
         // "all set" now instead of an "I'm OK" button for a done check-in.
         .onReceive(NotificationCenter.default.publisher(for: ReceiverCheckInAftermath.didCheckIn)) { _ in
+            Task { await viewModel.loadStatus() }
+        }
+        // The next window, or the family asking, while this screen says "all set".
+        .onReceive(NotificationCenter.default.publisher(for: ReceiverCheckInAftermath.didReceiveRequest)) { _ in
             Task { await viewModel.loadStatus() }
         }
         // A check-in tapped on the Apple Watch should immediately flip the phone
@@ -289,16 +321,82 @@ struct ReceiverHomeView: View {
         }
     }
 
+    /// "I need help": the same in standard, Simple and Kid modes, before and
+    /// after today's check-in. A red-outlined bar, unlike the green circle, and
+    /// it only opens a confirmation.
+    private var needHelpBar: some View {
+        VStack(spacing: 8) {
+            if let status = urgentStatusLine {
+                Text(status)
+                    .font(.subheadline.weight(.semibold))
+                    .multilineTextAlignment(.center)
+            }
+            Button {
+                DailyOKHaptics.light()
+                // The sheet may have been closed before its result came in.
+                viewModel.clearSentRequest()
+                showUrgentHelp = true
+            } label: {
+                Label {
+                    Text(String(localized: "I need help", comment: "Receiver home: opens the urgent request sheet"))
+                        .foregroundStyle(Color.primary)
+                } icon: {
+                    Image(systemName: "exclamationmark.bubble.fill")
+                        .foregroundStyle(.red)
+                }
+                .font(isSimpleMode ? Font.title2.weight(.semibold) : Font.title3.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color(.systemBackground))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.red, lineWidth: 2)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "I need help", comment: "VoiceOver: opens the urgent request sheet"))
+            .accessibilityHint(solo == nil
+                ? String(localized: "Opens a screen where you can ask your family for help or a call", comment: "VoiceOver hint for the I need help button")
+                : String(localized: "Opens a screen where you can ask your friends for help or a call", comment: "VoiceOver hint for the I need help button, For myself"))
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 8)
+        .readableContentWidth()
+        .background(.bar)
+        .sheet(isPresented: $showUrgentHelp, onDismiss: {
+            // A result that was seen is done with. One that failed stays on the
+            // home screen until it is retried or answered with I'm OK.
+            viewModel.clearSentRequest()
+        }) {
+            UrgentHelpView(viewModel: viewModel)
+        }
+        .announce(viewModel.urgentState) { $0.announcement }
+    }
+
+    private var urgentStatusLine: String? {
+        if case .notSent = viewModel.urgentState {
+            return String(localized: "Your last request may not have reached anyone. Tap below to try again or call.", comment: "Receiver home: an urgent request was not sent or not confirmed")
+        }
+        return viewModel.urgentState.title
+    }
+
     private var pendingRequestBanner: some View {
         HStack(spacing: 10) {
             Image(systemName: "bell.badge.fill")
                 .font(.title3)
                 .foregroundStyle(DailyOKColor.warning)
             VStack(alignment: .leading, spacing: 2) {
-                Text(isKidMode ? "Your family wants to hear from you!" : "Your family is waiting")
+                Text(pendingTitle)
                     .font(.subheadline)
                     .fontWeight(.semibold)
-                Text("Tap \"I'm OK\" below to let them know you're alright.")
+                Text(solo == nil ? "Tap \"I'm OK\" below to let them know you're alright." : "Tap \"I'm OK\" below.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -308,7 +406,18 @@ struct ReceiverHomeView: View {
         .frame(maxWidth: .infinity)
         .glassPill(style: .thin)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Your family is waiting for you to check in.")
+        .accessibilityLabel(solo == nil
+            ? String(localized: "Your family is waiting for you to check in.")
+            : pendingTitle)
+    }
+
+    private var pendingTitle: String {
+        if solo != nil {
+            return String(localized: "It's time to check in", comment: "For myself home: a check-in is due")
+        }
+        return isKidMode
+            ? String(localized: "Your family wants to hear from you!")
+            : String(localized: "Your family is waiting")
     }
 
     /// Lets a receiver who can't act right now defer escalation by 15 minutes
@@ -332,7 +441,9 @@ struct ReceiverHomeView: View {
         .buttonStyle(.bordered)
         .tint(.secondary)
         .disabled(viewModel.isSnoozing)
-        .accessibilityLabel("Remind me in \(ReceiverViewModel.snoozeMinutes) minutes. Defers the alert to your family.")
+        .accessibilityLabel(solo == nil
+            ? String(localized: "Remind me in \(ReceiverViewModel.snoozeMinutes) minutes. Defers the alert to your family.")
+            : String(localized: "Remind me in \(ReceiverViewModel.snoozeMinutes) minutes. Any alert to your friends waits too."))
     }
 
     private var checkInButton: some View {
@@ -352,12 +463,17 @@ struct ReceiverHomeView: View {
                     if viewModel.hasCheckedInToday {
                         DailyOKHaptics.success()
                         animateCheckmark()
-                        if !viewModel.checkInSavedOffline {
+                        if viewModel.lastResponseWasUrgent {
+                            // The server answered with today's request for help,
+                            // so "your family has been notified" may be false.
+                        } else if !viewModel.checkInSavedOffline {
                             // Simple Mode keeps the screen calm — skip confetti.
                             if !isSimpleMode { showCelebration = true }
                             // Spoken/audible confirmation for low-vision receivers
                             // (only on a confirmed online check-in).
-                            if viewModel.audioConfirmationEnabled { CheckInAudio.confirm() }
+                            if viewModel.audioConfirmationEnabled {
+                                if solo == nil { CheckInAudio.confirm() } else { CheckInAudio.confirm(statusAccessibilityLabel) }
+                            }
                             // No App Store rating prompt here. This screen exists
                             // to be one tap and done; a system dialog two seconds
                             // after "I'm OK" is the opposite. Owners, who use the
@@ -450,7 +566,9 @@ struct ReceiverHomeView: View {
             }
             .buttonStyle(.pressable)
             .disabled(viewModel.isCheckingIn)
-            .accessibilityLabel("Tap to check in and let your family know you're okay")
+            .accessibilityLabel(solo == nil
+                ? String(localized: "Tap to check in and let your family know you're okay")
+                : String(localized: "Tap to check in for today", comment: "VoiceOver: the check-in button, For myself"))
             .accessibilityAddTraits(.isButton)
             .onAppear {
                 // No pulsing in Simple Mode — a steady, calm target is easier
@@ -477,7 +595,7 @@ struct ReceiverHomeView: View {
                     .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             }
 
-            Text("Tap to let your family know you're OK")
+            Text(solo == nil ? "Tap to let your family know you're OK" : "Tap to check in for today")
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -487,22 +605,55 @@ struct ReceiverHomeView: View {
         }
     }
 
+    private var statusTitle: String {
+        if viewModel.lastResponseWasUrgent {
+            return viewModel.lastCheckIn?.responseType == .callMe
+                ? String(localized: "You asked for a call", comment: "Receiver home: today's latest response was Call me")
+                : String(localized: "You asked for help", comment: "Receiver home: today's latest response was I need help")
+        }
+        return isKidMode
+            ? String(localized: "Awesome! Your parents know you're OK! 🎉")
+            : String(localized: "You're all set!")
+    }
+
+    private var statusFootnote: String {
+        if viewModel.lastResponseWasUrgent {
+            return String(localized: "If nobody has been in touch, call them or tap I need help again.", comment: "Receiver home: shown after an urgent request, which may not have reached anyone")
+        }
+        return viewModel.checkInSavedOffline
+            ? String(localized: "Saved on this phone. It will be sent as soon as you're back online.")
+            : solo == nil
+                ? String(localized: "Your family has been notified")
+                : String(localized: "Your check-in for today is recorded.", comment: "For myself home: nobody is told about an I'm OK")
+    }
+
+    private var statusAccessibilityLabel: String {
+        if viewModel.lastResponseWasUrgent { return statusTitle }
+        return viewModel.checkInSavedOffline
+            ? String(localized: "Check-in saved. It will be sent when you're back online.")
+            : solo == nil
+                ? String(localized: "Checked in successfully. Your family has been notified.")
+                : String(localized: "You're all set. Your check-in for today is recorded.", comment: "VoiceOver and spoken confirmation, For myself")
+    }
+
     private var statusCard: some View {
         VStack(spacing: 16) {
-            Image(systemName: "checkmark.circle.fill")
+            Image(systemName: viewModel.lastResponseWasUrgent ? "exclamationmark.bubble.fill" : "checkmark.circle.fill")
                 .font(.system(size: 56))
-                .foregroundStyle(.green)
+                .foregroundStyle(viewModel.lastResponseWasUrgent ? Color.red : Color.green)
                 .symbolEffect(.bounce, value: reduceMotion ? false : viewModel.hasCheckedInToday)
                 .accessibilityHidden(true)
 
-            Text(isKidMode ? "Awesome! Your parents know you're OK! 🎉" : "You're all set!")
+            Text(statusTitle)
                 .font(.title2)
                 .fontWeight(.semibold)
                 .multilineTextAlignment(.center)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility3)
 
             if let checkIn = viewModel.lastCheckIn {
-                Text("Checked in at \(checkIn.checkedInAt.formatted(date: .omitted, time: .shortened))")
+                Text(viewModel.lastResponseWasUrgent
+                     ? String(localized: "Asked at \(checkIn.checkedInAt.formatted(date: .omitted, time: .shortened))", comment: "Time of today's request for help or a call")
+                     : String(localized: "Checked in at \(checkIn.checkedInAt.formatted(date: .omitted, time: .shortened))"))
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility2)
@@ -515,9 +666,7 @@ struct ReceiverHomeView: View {
                     .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             }
 
-            Text(viewModel.checkInSavedOffline
-                 ? "Saved on this phone. It will be sent as soon as you're back online."
-                 : "Your family has been notified")
+            Text(statusFootnote)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -532,7 +681,7 @@ struct ReceiverHomeView: View {
 
             // Undo grace window for an accidental tap (US-IOS048). Visible only
             // while the server-side window is open; clears itself when it lapses.
-            if viewModel.undoableUntil != nil {
+            if viewModel.canUndo {
                 Button {
                     DailyOKHaptics.light()
                     Task { await viewModel.undoCheckIn() }
@@ -580,9 +729,7 @@ struct ReceiverHomeView: View {
                 .strokeBorder(DailyOKColor.green300.opacity(0.4), lineWidth: 1)
         )
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(viewModel.checkInSavedOffline
-            ? "Check-in saved. It will be sent when you're back online."
-            : "Checked in successfully. Your family has been notified.")
+        .accessibilityLabel(statusAccessibilityLabel)
     }
 
     private var moodPicker: some View {

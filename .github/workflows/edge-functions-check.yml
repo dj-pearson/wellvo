@@ -30,11 +30,19 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Read the Deno version from the Dockerfile
+        id: deno
+        # One source, so what CI checks is what runs. Fails if the base image is
+        # not pinned by version and digest, rather than testing the latest Deno.
+        run: |
+          version="$(sed -nE 's/^FROM denoland\/deno:([0-9]+\.[0-9]+\.[0-9]+)@sha256:[0-9a-f]{64}$/\1/p' edge-functions/Dockerfile)"
+          [[ "$version" =~ ^[0-9.]+$ ]] || { echo "::error::The Dockerfile base is not denoland/deno:<x.y.z>@sha256:<digest>"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Set up Deno
         uses: denoland/setup-deno@v2
         with:
-          # Match the Dockerfile's base image, so what CI checks is what runs.
-          deno-version: "2.1.4"
+          deno-version: ${{ steps.deno.outputs.version }}
 
       - name: Type check
         working-directory: edge-functions
@@ -52,4 +60,5 @@ jobs:
         # without a Supabase client or network. `deno check` proves they compile;
         # only this proves they are right. Handlers that build a Supabase client
         # at module load are deliberately not imported here.
-        run: deno test
+        # Loopback only: email_server_test.ts sends to a fake provider it starts.
+        run: deno test --allow-net=127.0.0.1

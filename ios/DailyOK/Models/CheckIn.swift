@@ -296,6 +296,8 @@ struct CheckInRequest: Codable, Identifiable {
     /// backends without the column.
     var snoozedUntil: Date?
     var snoozeCount: Int?
+    /// The scheduled window ("HH:mm") this asks about. nil means the whole day.
+    var slotKey: String?
 
     enum CodingKeys: String, CodingKey {
         case id, type, status
@@ -308,5 +310,6 @@ struct CheckInRequest: Codable, Identifiable {
         case nextEscalationAt = "next_escalation_at"
         case snoozedUntil = "snoozed_until"
         case snoozeCount = "snooze_count"
+        case slotKey = "slot_key"
     }
 }

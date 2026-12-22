@@ -1,8 +1,10 @@
 import { supabaseAdmin } from "../../shared/supabase.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 import { isValidUUID, isValidTime24H, isValidTimezone, sanitizeDisplayName } from "../../shared/validation.ts";
-import { LIMIT_REACHED_MESSAGE, redeemInvite } from "../../shared/join-family.ts";
+import { joinRefusal, limitReachedMessage, redeemInvite } from "../../shared/join-family.ts";
+import { generateInviteToken, generatePairingCode, isValidPhone } from "../../shared/invite-credentials.ts";
 import { buildInviteLink, buildInviteMessage } from "../../shared/invite-message.ts";
+import { checksInForSelf } from "../../shared/solo-family.ts";
 
 interface InviteRequest {
   action?: "create" | "accept";
@@ -14,6 +16,7 @@ interface InviteRequest {
   timezone?: string;
   // Accept invite
   token?: string;
+  accepts_viewer?: unknown;
 }
 
 export async function handleInviteReceiver(req: Request, auth: AuthResult): Promise<Response> {
@@ -99,6 +102,15 @@ async function createInvite(body: InviteRequest, auth: AuthResult): Promise<Resp
     );
   }
 
+  // redeem_invite refuses a receiver in a solo family. Say so now rather than send
+  // someone an invite that cannot work.
+  if (await checksInForSelf(auth.userId, family_id) === "yes") {
+    return new Response(
+      JSON.stringify({ error: "This family is set up for your own check-ins, so nobody else can check in to it" }),
+      { status: 403, headers: { "Content-Type": "application/json" } }
+    );
+  }
+
   // Check receiver limit
   const { count: currentReceivers } = await supabaseAdmin
     .from("family_members")
@@ -114,10 +126,7 @@ async function createInvite(body: InviteRequest, auth: AuthResult): Promise<Resp
     );
   }
 
-  // Generate cryptographically secure invite token
-  const tokenBytes = new Uint8Array(32);
-  crypto.getRandomValues(tokenBytes);
-  const inviteToken = Array.from(tokenBytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  const inviteToken = generateInviteToken();
 
   // Store invite. The 6-digit pairing code (for iPad / alternate-device setup)
   // is unique among unused invites, so retry the rare collision instead of
@@ -228,6 +237,9 @@ async function acceptInvite(body: InviteRequest, auth: AuthResult): Promise<Resp
     );
   }
 
+  const refusal = joinRefusal(invite.role, body);
+  if (refusal) return json(refusal, 403);
+
   const result = await redeemInvite(invite.id, acceptingUserId, body.timezone);
 
   switch (result.status) {
@@ -243,7 +255,7 @@ async function acceptInvite(body: InviteRequest, auth: AuthResult): Promise<Resp
     case "already_member":
       return json({ error: "You are already a member of this family" }, 409);
     case "limit_reached":
-      return json({ error: LIMIT_REACHED_MESSAGE, reason: "limit_reached" }, 403);
+      return json({ error: limitReachedMessage(invite.role), reason: "limit_reached" }, 403);
     case "invalid":
       return json({ error: "This invite link is invalid or has expired" }, 400);
     default:
@@ -286,33 +298,4 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json" },
   });
-}
-
-/**
- * Generate a cryptographically random 6-digit pairing code (100000–999999).
- * Used for iPad / alternate-device setup where phone auto-join isn't possible.
- */
-function generatePairingCode(): string {
-  const bytes = new Uint8Array(4);
-  crypto.getRandomValues(bytes);
-  const num = ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
-  // Map to 100000–999999 range
-  const code = 100000 + (num % 900000);
-  return String(code);
-}
-
-/**
- * Validate phone number: E.164 international format or US formats.
- * E.164: +[1-9][0-9]{1,14}
- * US: (xxx) xxx-xxxx, xxx-xxx-xxxx, +1xxxxxxxxxx, xxxxxxxxxx
- */
-function isValidPhone(phone: string): boolean {
-  const stripped = phone.replace(/[\s\-().]/g, "");
-  // E.164 international format
-  if (/^\+[1-9]\d{1,14}$/.test(stripped)) return true;
-  // US number without country code (10 digits starting with 2-9)
-  if (/^[2-9]\d{9}$/.test(stripped)) return true;
-  // US number with leading 1 (11 digits)
-  if (/^1[2-9]\d{9}$/.test(stripped)) return true;
-  return false;
 }

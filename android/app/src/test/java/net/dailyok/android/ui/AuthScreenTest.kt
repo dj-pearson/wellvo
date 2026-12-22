@@ -1,7 +1,6 @@
 package net.dailyok.android.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -23,7 +22,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class AuthScreenTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val componentActivityRule = ComponentActivityRule()
+
+    @get:Rule(order = 1)
     val composeTestRule = createComposeRule()
 
     private fun createMockViewModel(state: AuthUiState = AuthUiState()): AuthViewModel {

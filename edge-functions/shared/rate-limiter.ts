@@ -23,6 +23,7 @@ setInterval(() => {
 // Per-endpoint limits (requests per minute)
 const ENDPOINT_LIMITS: Record<string, number> = {
   "/invite-receiver": 5,
+  "/text-receiver": 10,
   "/on-demand-checkin": 10,
   "/redeem-code": 5, // Stricter limit: 6-digit code = 1M combinations
   // Admin blog: blog_status + list_posts poll at 5s intervals during a
@@ -42,20 +43,35 @@ const WINDOW_MS = 60_000; // 1 minute
 const SERVICE_ROLE_GLOBAL_LIMIT = 200; // requests per minute across all endpoints
 const SERVICE_ROLE_KEY = "__service_role__";
 
+/**
+ * Routes called only by pg_cron, with the service role key. server.ts uses this
+ * same set to refuse every other caller.
+ */
+export const PG_CRON_ROUTES: ReadonlySet<string> = new Set([
+  "/send-checkin-notification",
+  "/escalation-tick",
+  "/send-digest",
+  "/invite-nudge",
+]);
+
+/**
+ * Requests per minute, per pg_cron route.
+ *
+ * pg_cron sends one request per receiver, all within a second or two of the
+ * minute, so the peak is however many receivers share a check-in time. Sized for
+ * 1,000 of them, times three: the prompt, a resend by the dispatch outbox
+ * (migration 00056) and an unconfirmed-delivery retry (00012) can share a
+ * minute. Finite so a leaked key or a runaway job is still bounded. Requests over
+ * the limit get a 429, which the outbox resends.
+ */
+export const PG_CRON_ROUTE_LIMIT = 3000;
+
 export interface RateLimitResult {
   allowed: boolean;
   retryAfterSeconds?: number;
 }
 
-/**
- * Check rate limit for a given user ID and endpoint path.
- * Returns { allowed: true } if within limits, or { allowed: false, retryAfterSeconds } if exceeded.
- */
-export function checkRateLimit(userId: string, endpoint: string): RateLimitResult {
-  const limit = ENDPOINT_LIMITS[endpoint] ?? DEFAULT_LIMIT;
-  const key = `${userId}:${endpoint}`;
-  const now = Date.now();
-
+function countRequest(key: string, limit: number, now: number): RateLimitResult {
   const entry = store.get(key);
 
   if (!entry || now - entry.windowStart >= WINDOW_MS) {
@@ -74,11 +90,28 @@ export function checkRateLimit(userId: string, endpoint: string): RateLimitResul
 }
 
 /**
+ * Check rate limit for a given user ID and endpoint path.
+ * Returns { allowed: true } if within limits, or { allowed: false, retryAfterSeconds } if exceeded.
+ */
+export function checkRateLimit(userId: string, endpoint: string): RateLimitResult {
+  const limit = ENDPOINT_LIMITS[endpoint] ?? DEFAULT_LIMIT;
+  const key = `${userId}:${endpoint}`;
+  return countRequest(key, limit, Date.now());
+}
+
+/**
  * Check rate limit for service role requests.
  * Uses a global limit across all endpoints to prevent abuse of a leaked service role key.
+ * pg_cron routes are counted per route against PG_CRON_ROUTE_LIMIT instead, outside
+ * the global count, so a busy check-in minute and other service calls can't starve
+ * each other.
  */
 export function checkServiceRoleRateLimit(endpoint: string): RateLimitResult {
   const now = Date.now();
+
+  if (PG_CRON_ROUTES.has(endpoint)) {
+    return countRequest(`${SERVICE_ROLE_KEY}:${endpoint}`, PG_CRON_ROUTE_LIMIT, now);
+  }
 
   // Global service role limit
   const globalKey = `${SERVICE_ROLE_KEY}:__global__`;
@@ -96,18 +129,5 @@ export function checkServiceRoleRateLimit(endpoint: string): RateLimitResult {
   // Per-endpoint service role limit
   const endpointKey = `${SERVICE_ROLE_KEY}:${endpoint}`;
   const endpointLimit = ENDPOINT_LIMITS[endpoint] ? ENDPOINT_LIMITS[endpoint] * 4 : DEFAULT_LIMIT * 2;
-  const endpointEntry = store.get(endpointKey);
-
-  if (!endpointEntry || now - endpointEntry.windowStart >= WINDOW_MS) {
-    store.set(endpointKey, { count: 1, windowStart: now });
-    return { allowed: true };
-  }
-
-  if (endpointEntry.count >= endpointLimit) {
-    const retryAfterSeconds = Math.ceil((endpointEntry.windowStart + WINDOW_MS - now) / 1000);
-    return { allowed: false, retryAfterSeconds };
-  }
-
-  endpointEntry.count++;
-  return { allowed: true };
+  return countRequest(endpointKey, endpointLimit, now);
 }

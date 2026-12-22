@@ -26,6 +26,8 @@ services:
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
       - JWT_SECRET=${JWT_SECRET}
       - ALLOWED_ORIGIN=${ALLOWED_ORIGIN:-https://dailyok.net}
+      # log (default) or enforce; see coolify/README-DEPLOYMENT.md
+      - SUBSCRIPTION_VERIFICATION_MODE=${SUBSCRIPTION_VERIFICATION_MODE:-log}
       - APNS_KEY_ID=${APNS_KEY_ID}
       - APNS_TEAM_ID=${APNS_TEAM_ID}
       - APNS_PRIVATE_KEY=${APNS_PRIVATE_KEY}
@@ -34,6 +36,16 @@ services:
       - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
       - TWILIO_FROM_NUMBER=${TWILIO_FROM_NUMBER}
       - TWILIO_MESSAGING_SERVICE_SID=${TWILIO_MESSAGING_SERVICE_SID}
+      # One setup reminder text to an invited receiver. Read coolify/README-DEPLOYMENT.md before turning it on
+      - INVITE_REMINDER_SMS_ENABLED=${INVITE_REMINDER_SMS_ENABLED:-false}
+      # Check-ins by text; off unless "true". See coolify/README-DEPLOYMENT.md first
+      - TEXT_CHECKINS_ENABLED=${TEXT_CHECKINS_ENABLED:-false}
+      - TWILIO_INBOUND_URL=${TWILIO_INBOUND_URL:-https://functions.dailyok.net/twilio-inbound}
+      # Alert and setup emails; off until all three are set. See coolify/README-DEPLOYMENT.md
+      - RESEND_API_KEY=${RESEND_API_KEY:-}
+      - EMAIL_FROM=${EMAIL_FROM:-}
+      - EMAIL_LINK_SECRET=${EMAIL_LINK_SECRET:-}
+      - EMAIL_LINK_BASE_URL=${EMAIL_LINK_BASE_URL:-https://functions.dailyok.net}
       # Admin dashboard — AI content generation (Coolify Team Shared Variables)
       - AI_DEFAULT_PROVIDER=${AI_DEFAULT_PROVIDER:-anthropic}
       - AI_ENABLE_CACHING=${AI_ENABLE_CACHING:-true}

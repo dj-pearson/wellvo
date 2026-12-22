@@ -79,7 +79,85 @@ ALTER DATABASE dailyok SET app.service_role_key = 'your-service-role-key';
    - `APNS_PRIVATE_KEY` — base64-encoded .p8 key
    - `APNS_ENVIRONMENT` — `development` or `production`
    - `SUPABASE_NETWORK` — Docker network name from step 1
-4. Deploy
+   - `SUBSCRIPTION_VERIFICATION_MODE` (optional): `log` (default) or `enforce`; the server does not start on anything else
+4. Deploy. Leave `SOURCE_COMMIT` undefined: Coolify fills it in, and the deploy workflow reads it from `/health` (see `docs/runbooks/edge-functions-image.md`)
+
+`SUBSCRIPTION_VERIFICATION_MODE` decides what happens to a purchase that arrives without a valid
+App Store signed transaction: `log` grants it as before and logs `Subscription request without a
+valid App Store transaction`, `enforce` refuses it. Switch to `enforce` only when all three hold:
+
+- migration `00058_app_store_transactions.sql` has run;
+- `MIN_SUPPORTED_IOS_APP_VERSION` is a release that sends `signed_transaction`;
+- Google Play purchases are verified too (US-EDGE005). Until then `enforce` refuses every Android purchase.
+
+#### Email (optional)
+
+Alert emails go through [Resend](https://resend.com). Until the first three are all set, no email is
+sent and the server logs `Email is off` with the names of the missing ones. Push and SMS are not affected.
+
+| Variable | Value |
+|---|---|
+| `RESEND_API_KEY` | API key with sending access only, limited to the sending domain |
+| `EMAIL_FROM` | e.g. `Daily OK <alerts@mail.dailyok.net>`; the domain must be verified in Resend |
+| `EMAIL_LINK_SECRET` | 32 or more random characters (`openssl rand -hex 32`). Changing it breaks links in emails already sent, unsubscribe links included |
+| `EMAIL_LINK_BASE_URL` | Optional. Public address of this server; default `https://functions.dailyok.net` |
+
+DNS for the sending domain `mail.dailyok.net`, all "DNS only" (grey cloud). Resend shows the exact
+hosts and values under Domains > Records; copy them from there. Expect these, plus DMARC:
+
+| Type | Purpose |
+|---|---|
+| TXT (`resend._domainkey...`) | DKIM |
+| TXT (`send...`) | SPF |
+| MX (`send...`) | Bounces |
+| TXT `_dmarc.mail` | DMARC, e.g. `v=DMARC1; p=none; rua=mailto:<a mailbox you read>` |
+
+Leave click and open tracking off for the domain: click tracking rewrites the links in the alerts.
+People who use Apple's Hide My Email get nothing until the sending domain is also registered at
+Apple: Developer portal > Services > Sign in with Apple for Email Communication.
+
+#### Setup reminders
+
+Migration `00063_invite_nudges.sql` reminds an owner 24 and 72 hours after an invite nobody used,
+by push and, when email is on, by email. Nothing needs to be set for that.
+
+`INVITE_REMINDER_SMS_ENABLED=true` also sends the invited person one text after 48 hours. It is off by
+default, because that person has not agreed to texts from us. Turn it on only when all three hold:
+
+- the Twilio A2P 10DLC campaign covers a setup reminder to an invited person;
+- `website/src/pages/Privacy.tsx` says so. It now says that escalation alerts are the only texts we send;
+- someone has decided that the owner's invite is enough consent for this text.
+
+#### Check-ins by text (optional, off by default)
+
+People without a smartphone can check in by replying to a text. Until `TEXT_CHECKINS_ENABLED` is
+`true` the routes `/text-receiver` and `/twilio-inbound` do not exist and nobody is texted. Before
+turning it on, in this order:
+
+1. The A2P 10DLC campaign must be approved for this use: a daily check-in text to someone the
+   account holder named, who agrees by replying YES. The texts are in `edge-functions/shared/sms-copy.ts`.
+2. The privacy policy and terms on the website must describe it.
+3. Migration `00064_text_checkins.sql` has run.
+4. In Twilio, on the number (or the Messaging Service that owns it), set the incoming message
+   webhook **and** the fallback URL to `https://functions.dailyok.net/twilio-inbound`, method POST.
+   Twilio delivers a text again only to the fallback URL. Any other address needs
+   `TWILIO_INBOUND_URL` set to exactly what Twilio has, or every text is refused.
+5. In Twilio, leave the automatic answers to STOP and START on, and turn off or reword the one to
+   HELP: here HELP alerts the family, and we answer it ourselves.
+6. Set `TEXT_CHECKINS_ENABLED=true`, redeploy, and try YES, OK, HELP, STOP and START with your own phone.
+
+Do not turn it off again while someone checks in by text: they would get no prompts, their replies
+would go unread, and their families would be told they missed check-ins. Move or remove them first:
+
+```sql
+SELECT family_id, name, status FROM sms_consents WHERE status IN ('active', 'stopped');
+```
+
+If the owner's phone cannot be reached when someone replies STOP, the job `retry-text-stop-notices`
+tries again every 15 minutes for a day.
+
+A number that replies STOP gets no text of any kind from this server until it texts START,
+escalation alerts included. That holds with the feature off too.
 
 ### 4. Configure Cloudflare DNS
 

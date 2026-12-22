@@ -18,18 +18,31 @@ for (const varName of REQUIRED_ENV_VARS) {
   }
 }
 
+// Decides whether an unverified purchase is granted, so a typo must not be
+// silently read as either mode.
+try {
+  subscriptionVerificationMode();
+} catch (error) {
+  console.error(`FATAL: ${(error as Error).message}. Server cannot start.`);
+  Deno.exit(1);
+}
+
 const PORT = parseInt(Deno.env.get("PORT") || "9000"); // Optional, defaults to 9000
 
 // Import auth
 import { verifyRequest, type AuthResult } from "./shared/auth.ts";
-import { checkRateLimit, checkServiceRoleRateLimit } from "./shared/rate-limiter.ts";
+import { checkRateLimit, checkServiceRoleRateLimit, PG_CRON_ROUTES } from "./shared/rate-limiter.ts";
 import { logInfo, logError, withRequestLogging } from "./shared/logger.ts";
+import { buildCommit } from "./shared/build-commit.ts";
 import { isBelowMinimum, forceUpdatePayload } from "./shared/config.ts";
+import { reportEmailConfig } from "./shared/email.ts";
 import { initSentry } from "./shared/sentry.ts";
+import { subscriptionVerificationMode } from "./shared/subscription-verification.ts";
 
 // Initialize error reporting before we start serving so every logError() and
 // the top-level handler catch routes to the Daily OK Sentry project.
 initSentry();
+reportEmailConfig();
 
 // Import function handlers
 import { handleSendCheckinNotification } from "./functions/send-checkin-notification/index.ts";
@@ -39,8 +52,11 @@ import { handleEscalationTick } from "./functions/escalation-tick/index.ts";
 import { handleOnDemandCheckin } from "./functions/on-demand-checkin/index.ts";
 import { handleCancelEscalation } from "./functions/cancel-escalation/index.ts";
 import { handleRegisterLiveActivityToken } from "./functions/register-live-activity-token/index.ts";
+import { handleAppStoreNotifications } from "./functions/app-store-notifications/index.ts";
 import { handleSubscriptionWebhook } from "./functions/subscription-webhook/index.ts";
 import { handleInviteReceiver } from "./functions/invite-receiver/index.ts";
+import { handleInviteNudge } from "./functions/invite-nudge/index.ts";
+import { handleFamilyViewers } from "./functions/family-viewers/index.ts";
 import { handleSubscriptionCancellation } from "./functions/subscription-cancellation/index.ts";
 import { handleConfirmDelivery } from "./functions/confirm-delivery/index.ts";
 import { handleReportLocation } from "./functions/report-location/index.ts";
@@ -56,15 +72,18 @@ import { handleAdminSocial } from "./functions/admin-social/index.ts";
 import { handleGenerateNextArticle } from "./functions/generate-next-article/index.ts";
 import { handleIngestMetrics } from "./functions/ingest-metrics/index.ts";
 import { handleSendDigest } from "./functions/send-digest/index.ts";
+import { EMAIL_LINK_PATHS, handleEmailLink } from "./functions/email-links/index.ts";
+import { dispatchHealth } from "./functions/dispatch-health/index.ts";
+import { textCheckinsEnabled } from "./shared/text-checkins.ts";
+import { handleTwilioInbound } from "./functions/twilio-inbound/index.ts";
+import { handleTextReceiver } from "./functions/text-receiver/index.ts";
+
+const BUILD_COMMIT = buildCommit((name) => Deno.env.get(name));
 
 type FunctionHandler = (req: Request, auth: AuthResult) => Promise<Response>;
 
 // Routes that require service role (internal/pg_cron only)
-const serviceRoleOnlyRoutes = new Set([
-  "/send-checkin-notification",
-  "/escalation-tick",
-  "/send-digest",
-]);
+const serviceRoleOnlyRoutes = PG_CRON_ROUTES;
 
 // Routes authenticated by a shared webhook secret instead of a Supabase JWT.
 // Map: route path -> env var name holding the secret. Bypasses verifyRequest;
@@ -73,6 +92,19 @@ const webhookSecretRoutes: Record<string, string> = {
   "/generate-next-article": "BLOG_GENERATION_WEBHOOK_SECRET",
   "/ingest-metrics": "INGEST_METRICS_WEBHOOK_SECRET",
 };
+
+// Text check-ins (TOP-015). While they are off neither route exists.
+const TEXT_CHECKINS = textCheckinsEnabled();
+
+// Routes whose handler authenticates the request itself. Twilio signs its requests; a
+// call for help among them must never be rate limited. Apple signs the body of its
+// notifications and can send neither a JWT nor a shared secret. Not rate
+// limited: a forged request is refused before any database work, while refusing a
+// real one would delay a renewal until Apple's next attempt, an hour or more later.
+const selfAuthenticatedRoutes: ReadonlySet<string> = new Set([
+  "/app-store-notifications",
+  ...(TEXT_CHECKINS ? ["/twilio-inbound"] : []),
+]);
 
 // All routes
 const routes: Record<string, FunctionHandler> = {
@@ -83,8 +115,11 @@ const routes: Record<string, FunctionHandler> = {
   "/on-demand-checkin": handleOnDemandCheckin,
   "/cancel-escalation": handleCancelEscalation,
   "/register-live-activity-token": handleRegisterLiveActivityToken,
+  "/app-store-notifications": handleAppStoreNotifications,
   "/subscription-webhook": handleSubscriptionWebhook,
   "/invite-receiver": handleInviteReceiver,
+  "/invite-nudge": handleInviteNudge,
+  "/family-viewers": handleFamilyViewers,
   "/subscription-cancellation": handleSubscriptionCancellation,
   "/confirm-delivery": handleConfirmDelivery,
   "/report-location": handleReportLocation,
@@ -100,6 +135,7 @@ const routes: Record<string, FunctionHandler> = {
   "/generate-next-article": handleGenerateNextArticle,
   "/ingest-metrics": handleIngestMetrics,
   "/send-digest": handleSendDigest,
+  ...(TEXT_CHECKINS ? { "/twilio-inbound": handleTwilioInbound, "/text-receiver": handleTextReceiver } : {}),
 };
 
 const ALLOWED_ORIGIN = Deno.env.get("ALLOWED_ORIGIN") || "https://dailyok.net";
@@ -173,7 +209,14 @@ async function handler(req: Request): Promise<Response> {
 
   // Health check (no auth required)
   if (path === "/health") {
-    return jsonWithCors({ status: "ok", service: "dailyok-edge-functions" }, 200, req);
+    return jsonWithCors({ status: "ok", service: "dailyok-edge-functions", commit: BUILD_COMMIT }, 200, req);
+  }
+
+  // Are prompts still going out? Separate from /health, which decides whether
+  // this container is up and must not fail because pg_cron stopped.
+  if (path === "/health/dispatch" && (req.method === "GET" || req.method === "HEAD")) {
+    const { httpStatus, body } = await dispatchHealth();
+    return jsonWithCors(body, httpStatus, req, { "Cache-Control": "no-store" });
   }
 
   // Enforce request body size limit for POST requests
@@ -183,6 +226,12 @@ async function handler(req: Request): Promise<Response> {
     if (contentLength && parseInt(contentLength, 10) > limit) {
       return jsonWithCors({ error: "Request body too large" }, 413, req);
     }
+  }
+
+  // Pages opened from an email. The signed token in the link is the only
+  // credential, and no other site has a reason to call them, so no CORS.
+  if (EMAIL_LINK_PATHS.has(path)) {
+    return await withRequestLogging(path, undefined, () => handleEmailLink(req));
   }
 
   // CORS preflight
@@ -210,6 +259,8 @@ async function handler(req: Request): Promise<Response> {
       return jsonWithCors({ error: "Unauthorized" }, 401, req);
     }
     auth = { authenticated: true, isServiceRole: true };
+  } else if (selfAuthenticatedRoutes.has(path)) {
+    auth = { authenticated: false, isServiceRole: false };
   } else {
     // Verify authentication (JWT or service role key)
     auth = await verifyRequest(req);

@@ -1,0 +1,66 @@
+# Migrations run against production only after a merge to main, so this is where
+# a broken one has to be caught. Also covers the scripts the release workflows
+# call, which otherwise first run in production.
+name: Check Migrations and Release Scripts
+
+on:
+  pull_request:
+    paths:
+      - 'supabase/**'
+      - 'scripts/**'
+      - '.github/scripts/**'
+      - '.github/workflows/supabase-check.yml'
+  push:
+    branches: [main, develop]
+    paths:
+      - 'supabase/**'
+      - 'scripts/**'
+      - '.github/scripts/**'
+      - '.github/workflows/supabase-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # A throwaway database on the runner; there is nothing to protect.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 2s
+          --health-timeout 5s --health-retries 30
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install age
+        # The runner image already has the PostgreSQL 16 client.
+        run: sudo apt-get update && sudo apt-get install -y age
+
+      - name: Migrations and database tests
+        run: supabase/tests/run-migration-tests.sh
+
+      - name: Migration runner and encrypted backup
+        if: '!cancelled()'
+        run: supabase/tests/run-release-scripts-tests.sh
+
+      - name: Deploy script
+        if: '!cancelled()'
+        run: scripts/tests/deploy-edge-functions.test.sh
+
+      - name: Failure reporter
+        if: '!cancelled()'
+        run: node --test scripts/tests/report-ci-failure.test.cjs
+
+      - name: Dispatch health probe
+        if: '!cancelled()'
+        run: node --test scripts/tests/probe-dispatch-health.test.cjs
