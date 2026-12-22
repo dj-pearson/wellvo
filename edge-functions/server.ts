@@ -67,6 +67,7 @@ import { handleAdminSocial } from "./functions/admin-social/index.ts";
 import { handleGenerateNextArticle } from "./functions/generate-next-article/index.ts";
 import { handleIngestMetrics } from "./functions/ingest-metrics/index.ts";
 import { handleSendDigest } from "./functions/send-digest/index.ts";
+import { dispatchHealth } from "./functions/dispatch-health/index.ts";
 
 const BUILD_COMMIT = buildCommit((name) => Deno.env.get(name));
 
@@ -183,6 +184,13 @@ async function handler(req: Request): Promise<Response> {
   // Health check (no auth required)
   if (path === "/health") {
     return jsonWithCors({ status: "ok", service: "dailyok-edge-functions", commit: BUILD_COMMIT }, 200, req);
+  }
+
+  // Are prompts still going out? Separate from /health, which decides whether
+  // this container is up and must not fail because pg_cron stopped.
+  if (path === "/health/dispatch" && (req.method === "GET" || req.method === "HEAD")) {
+    const { httpStatus, body } = await dispatchHealth();
+    return jsonWithCors(body, httpStatus, req, { "Cache-Control": "no-store" });
   }
 
   // Enforce request body size limit for POST requests

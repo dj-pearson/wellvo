@@ -925,6 +925,7 @@ curl https://functions.dailyok.net/health
 | `/invite-receiver`           | POST   | User JWT     | Owner invites a receiver          |
 | `/subscription-cancellation` | POST   | Service Role | Subscription lifecycle            |
 | `/health`                    | GET    | None         | Monitoring                        |
+| `/health/dispatch`           | GET    | None         | Dispatch probe (every 10 minutes) |
 
 ---
 
