@@ -5676,7 +5676,7 @@
       ],
       "priority": 200,
       "passes": false,
-      "notes": "OPEN. Edge + DB. Migration 00063. Depends on TOP-012."
+      "notes": "BUILT 2026-12-22 (wave 5). 00063, /invite-nudge. Owner push and email at 24h and 72h work. The one text to the receiver is built and tested but off (INVITE_REMINDER_SMS_ENABLED): it waits for the operator to decide whether we may text someone who has not agreed, plus A2P coverage and the privacy policy. Conditions in coolify/README-DEPLOYMENT.md, 'Setup reminders'."
     },
     {
       "id": "TOP-014",
@@ -5688,8 +5688,8 @@
         "Tests cover both states, a missing token and a hostile token; npm run build and npm test pass"
       ],
       "priority": 201,
-      "passes": false,
-      "notes": "OPEN. Website. Depends on TOP-011 for the referrer format."
+      "passes": true,
+      "notes": "DONE 2026-12-22 (wave 5). Off until VITE_ANDROID_APP_URL is set in Cloudflare Pages, after the Play listing is public. Update the Support FAQ and other iPhone-only copy at the same time."
     },
     {
       "id": "TOP-015",
@@ -5705,8 +5705,8 @@
         "Tests cover signature, consent, duplicates, STOP then START, HELP, and a number in two families"
       ],
       "priority": 202,
-      "passes": false,
-      "notes": "OPEN. Edge + DB. Migration 00064. Depends on TOP-001 and TOP-006. App UI to add a text receiver is a follow-up. A2P registration must cover this use before it is switched on; gated by an env flag, default off."
+      "passes": true,
+      "notes": "DONE 2026-12-22 (wave 5). 00064, /twilio-inbound, /text-receiver. Off unless TEXT_CHECKINS_ENABLED=true; order of steps in coolify/README-DEPLOYMENT.md. Tested against fakes only: no real Twilio, phone or GoTrue. No app screen adds a text receiver yet. English keywords only."
     },
     {
       "id": "TOP-016",
@@ -5835,8 +5835,8 @@
         "Older apps are unaffected: invite-receiver's requests and responses do not change"
       ],
       "priority": 211,
-      "passes": false,
-      "notes": "OPEN. Edge + DB. Migration 00066. Depends on TOP-016. Found reviewing wave 4. The free friend is a product decision for the operator to confirm; it is one constant."
+      "passes": true,
+      "notes": "DONE 2026-12-22 (wave 5), server and Android; the Swift part waits for the iOS Tests workflow. 00066, POST /family-viewers (JSON in its header comment). Friends need an app that sends accepts_viewer. One free friend for solo families: solo_free_viewers(), the operator to confirm. Leaving solo mode on the free plan removes the friend: the screen must warn."
     },
     {
       "id": "TOP-025",
@@ -5851,7 +5851,36 @@
       ],
       "priority": 212,
       "passes": false,
-      "notes": "OPEN. iOS + Android + website. Depends on TOP-012 and TOP-024."
+      "notes": "OPEN. iOS + Android + website. Depends on TOP-012, TOP-024, and TOP-017's friends screen, which it reuses."
+    },
+    {
+      "id": "TOP-026",
+      "title": "Receivers and viewers can delete their account in the iPhone app",
+      "description": "As a receiver or viewer on an iPhone, I want to delete my account in the app. Only the owner's Settings offers it, and Apple requires it of every app that creates accounts (App Review Guideline 5.1.1(v)).",
+      "acceptanceCriteria": [
+        "Receiver and viewer screens on iOS offer account deletion with a typed confirmation that says what it means for the family",
+        "The owner is told that the person has left, so silence is not mistaken for a missed check-in",
+        "A failure is shown and leaves the person signed in",
+        "The Support page matches; unit tests cover it and the iOS Tests workflow passes"
+      ],
+      "priority": 213,
+      "passes": false,
+      "notes": "OPEN. iOS + edge + website copy. Before TOP-018. Android receivers have it since TOP-011. Found reviewing wave 5."
+    },
+    {
+      "id": "TOP-027",
+      "title": "Someone who already uses Daily OK can become a friend or viewer",
+      "description": "As someone who checks in for myself, I want to accept a friend's invite. Both apps ignore invites for anyone who already has a home, so two people living alone cannot watch over each other.",
+      "acceptanceCriteria": [
+        "Opening a viewer invite link while signed in with a home asks to accept it, joins, and keeps the current home, on iOS and Android",
+        "Entering a code is possible from settings while signed in",
+        "The person sees who they watch over, and a missed check-in alert opens the right person",
+        "An invite to check in is refused with a clear reason when the person already checks in elsewhere",
+        "Unit tests cover each; the iOS Tests workflow passes"
+      ],
+      "priority": 214,
+      "passes": false,
+      "notes": "OPEN. iOS + Android. Depends on TOP-017 and TOP-024. Found reviewing wave 5."
     }
   ]
 }

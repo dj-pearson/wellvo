@@ -9,6 +9,7 @@ import { deactivatePushToken } from "../../shared/push-tokens.ts";
 import { buildPromptLogRow } from "../../shared/escalation-outcome.ts";
 import { checksInForSelf, countFriends } from "../../shared/solo-family.ts";
 import { soloPromptBody } from "../../shared/solo-copy.ts";
+import { sendTextPrompt, textChannelFor } from "../../shared/text-checkins.ts";
 
 interface SendCheckinRequest {
   receiver_id: string;
@@ -101,6 +102,22 @@ export async function handleSendCheckinNotification(req: Request, _auth: AuthRes
       userId: receiver_id,
     });
     return json({ error: "Could not look up the check-in request" }, 503);
+  }
+
+  const channel = await textChannelFor(receiver_id, family_id);
+  if (channel === "unknown") return json({ error: "Could not look up how this person checks in" }, 503);
+  if (channel !== "app") {
+    // They answered while this was on its way.
+    if (!request) return json({ success: true, skipped: "nothing_to_ask" });
+    const outcome = await sendTextPrompt(channel, {
+      receiverId: receiver_id,
+      requestId: request.id,
+      type: request.type ?? body.type,
+      retryLogId,
+    });
+    return outcome.recorded || !outcome.failure
+      ? json({ success: !outcome.failure, sent: outcome.failure ? 0 : 1, failed: outcome.failure ? 1 : 0 })
+      : json({ error: "Prompt failed and could not be recorded" }, 503);
   }
 
   /**

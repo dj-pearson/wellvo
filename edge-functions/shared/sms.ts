@@ -4,6 +4,8 @@
  * or as an additional alert for critical escalation steps.
  */
 
+import { hasOptedOut } from "./sms-opt-out.ts";
+
 const TWILIO_ACCOUNT_SID = Deno.env.get("TWILIO_ACCOUNT_SID") || "";
 const TWILIO_AUTH_TOKEN = Deno.env.get("TWILIO_AUTH_TOKEN") || "";
 const TWILIO_FROM_NUMBER = Deno.env.get("TWILIO_FROM_NUMBER") || "";
@@ -63,6 +65,9 @@ export async function sendSMS(to: string, body: string): Promise<SMSResult> {
   if (!normalizedTo) {
     return { success: false, error: "Invalid phone number", final: true };
   }
+  if (await hasOptedOut(normalizedTo)) {
+    return { success: false, error: "The recipient replied STOP", final: true, code: TWILIO_OPTED_OUT };
+  }
 
   const url = `https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Messages.json`;
   const auth = btoa(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`);
@@ -112,7 +117,7 @@ export async function sendSMS(to: string, body: string): Promise<SMSResult> {
  * Also handles US numbers without country code (10 or 11 digits).
  * Maximum 20 characters to prevent abuse.
  */
-function normalizePhone(phone: string): string | null {
+export function normalizePhone(phone: string): string | null {
   if (phone.length > 20) return null;
 
   // Strip all non-digit characters except leading +

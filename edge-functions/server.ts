@@ -74,6 +74,9 @@ import { handleIngestMetrics } from "./functions/ingest-metrics/index.ts";
 import { handleSendDigest } from "./functions/send-digest/index.ts";
 import { EMAIL_LINK_PATHS, handleEmailLink } from "./functions/email-links/index.ts";
 import { dispatchHealth } from "./functions/dispatch-health/index.ts";
+import { textCheckinsEnabled } from "./shared/text-checkins.ts";
+import { handleTwilioInbound } from "./functions/twilio-inbound/index.ts";
+import { handleTextReceiver } from "./functions/text-receiver/index.ts";
 
 const BUILD_COMMIT = buildCommit((name) => Deno.env.get(name));
 
@@ -90,11 +93,18 @@ const webhookSecretRoutes: Record<string, string> = {
   "/ingest-metrics": "INGEST_METRICS_WEBHOOK_SECRET",
 };
 
-// Routes whose handler authenticates the request itself. Apple signs the body of
-// its notifications and can send neither a JWT nor a shared secret. Not rate
+// Text check-ins (TOP-015). While they are off neither route exists.
+const TEXT_CHECKINS = textCheckinsEnabled();
+
+// Routes whose handler authenticates the request itself. Twilio signs its requests; a
+// call for help among them must never be rate limited. Apple signs the body of its
+// notifications and can send neither a JWT nor a shared secret. Not rate
 // limited: a forged request is refused before any database work, while refusing a
 // real one would delay a renewal until Apple's next attempt, an hour or more later.
-const selfAuthenticatedRoutes: ReadonlySet<string> = new Set(["/app-store-notifications"]);
+const selfAuthenticatedRoutes: ReadonlySet<string> = new Set([
+  "/app-store-notifications",
+  ...(TEXT_CHECKINS ? ["/twilio-inbound"] : []),
+]);
 
 // All routes
 const routes: Record<string, FunctionHandler> = {
@@ -125,6 +135,7 @@ const routes: Record<string, FunctionHandler> = {
   "/generate-next-article": handleGenerateNextArticle,
   "/ingest-metrics": handleIngestMetrics,
   "/send-digest": handleSendDigest,
+  ...(TEXT_CHECKINS ? { "/twilio-inbound": handleTwilioInbound, "/text-receiver": handleTextReceiver } : {}),
 };
 
 const ALLOWED_ORIGIN = Deno.env.get("ALLOWED_ORIGIN") || "https://dailyok.net";

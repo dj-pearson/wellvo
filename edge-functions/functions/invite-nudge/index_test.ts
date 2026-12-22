@@ -93,8 +93,10 @@ class World {
         );
         return { status: res.status, text: await res.text() };
       }, this.http);
-      // Nowhere but the message itself: not the answer, the logs or any table.
-      const kept = [result.text, ...printed, ...calls.map((c) => c.query + JSON.stringify(c.body ?? null))].join("\n");
+      // Nowhere but the message itself: not the answer, the logs or any table. Asking
+      // whether the number replied STOP (shared/sms-opt-out.ts) stores nothing.
+      const stored = calls.filter((c) => !(c.target === "sms_opt_outs" && c.method === "GET"));
+      const kept = [result.text, ...printed, ...stored.map((c) => c.query + JSON.stringify(c.body ?? null))].join("\n");
       for (const secret of [TOKEN, CODE, "5550100001"]) assert(!kept.includes(secret), `leaked in ${kept}`);
       return { status: result.status, body: JSON.parse(result.text), calls };
     } finally {

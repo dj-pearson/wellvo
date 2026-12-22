@@ -4825,3 +4825,20 @@ background, offline queue without network lookups, stale reminders).
   gradle ok; website build ok, 213 tests passed.
   Found: nothing in the product can add a viewer, so viewer alerts reach nobody.
   Added TOP-024 (viewer invites) and TOP-025 (email switches, viewer screen).
+
+================================================================================
+2026-12-22 - Top-ten loop, wave 5
+================================================================================
+
+  TOP-013: BUILT - setup reminders (00063); the receiver text waits on a decision
+  TOP-014: DONE - Android invite page, off until the Play listing is live
+  TOP-015: DONE - check in by text (00064), off by default
+  TOP-024: DONE - viewer invites (00066); Swift waits on iOS Tests
+  Review caught: a cancelled invite revived by a fast clock; HELP by text lost
+  after a restart or with the database down; joining as a viewer renaming the
+  person in their own family; no notification permission after a code join.
+  Merge caught: the setup reminder did not honour TOP-015's STOP record. Joined.
+  Combined: deno 355 passed; 67 migrations, 13 SQL test files ok; scripts ok;
+  gradle ok; website build ok, 241 tests passed.
+  Added TOP-026 (account deletion on iOS) and TOP-027 (accept a viewer invite
+  when you already have a home).

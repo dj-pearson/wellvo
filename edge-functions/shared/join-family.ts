@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "./supabase.ts";
 import { logError } from "./logger.ts";
+import { moveToApp } from "./text-checkins.ts";
 
 /**
  * The outcome of redeeming an invite, from the `redeem_invite` RPC (00054).
@@ -45,7 +46,10 @@ export async function redeemInvite(
     logError("redeem_invite failed", error, { userId });
     return { status: "error" };
   }
-  return data as JoinResult;
+  const result = data as JoinResult;
+  // Someone who checked in by text has the app now (TOP-015).
+  if (result.status === "already_member") await moveToApp(result.family_id, userId);
+  return result;
 }
 
 /** PostgREST "function not found" (PGRST202) or Postgres 42883. */

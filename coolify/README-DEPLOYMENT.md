@@ -128,6 +128,37 @@ default, because that person has not agreed to texts from us. Turn it on only wh
 - `website/src/pages/Privacy.tsx` says so. It now says that escalation alerts are the only texts we send;
 - someone has decided that the owner's invite is enough consent for this text.
 
+#### Check-ins by text (optional, off by default)
+
+People without a smartphone can check in by replying to a text. Until `TEXT_CHECKINS_ENABLED` is
+`true` the routes `/text-receiver` and `/twilio-inbound` do not exist and nobody is texted. Before
+turning it on, in this order:
+
+1. The A2P 10DLC campaign must be approved for this use: a daily check-in text to someone the
+   account holder named, who agrees by replying YES. The texts are in `edge-functions/shared/sms-copy.ts`.
+2. The privacy policy and terms on the website must describe it.
+3. Migration `00064_text_checkins.sql` has run.
+4. In Twilio, on the number (or the Messaging Service that owns it), set the incoming message
+   webhook **and** the fallback URL to `https://functions.dailyok.net/twilio-inbound`, method POST.
+   Twilio delivers a text again only to the fallback URL. Any other address needs
+   `TWILIO_INBOUND_URL` set to exactly what Twilio has, or every text is refused.
+5. In Twilio, leave the automatic answers to STOP and START on, and turn off or reword the one to
+   HELP: here HELP alerts the family, and we answer it ourselves.
+6. Set `TEXT_CHECKINS_ENABLED=true`, redeploy, and try YES, OK, HELP, STOP and START with your own phone.
+
+Do not turn it off again while someone checks in by text: they would get no prompts, their replies
+would go unread, and their families would be told they missed check-ins. Move or remove them first:
+
+```sql
+SELECT family_id, name, status FROM sms_consents WHERE status IN ('active', 'stopped');
+```
+
+If the owner's phone cannot be reached when someone replies STOP, the job `retry-text-stop-notices`
+tries again every 15 minutes for a day.
+
+A number that replies STOP gets no text of any kind from this server until it texts START,
+escalation alerts included. That holds with the feature off too.
+
 ### 4. Configure Cloudflare DNS
 
 | Record | Type  | Value                |

@@ -38,11 +38,14 @@ export async function deliverAlert(options: {
   alreadyEmailed?: ReadonlySet<string>;
   /** The caller decides whether reaching nobody is an error. */
   callerReportsFailure?: boolean;
+  /** The recipient checks in by text (TOP-015): this number and nothing else. */
+  textTo?: string;
   path: string;
 }): Promise<FanOutResult> {
   const { recipients, messageFor, smsEnabled, existingRowIds, path } = options;
   const result = await fanOutAlert(recipients, {
     async getPushTokens(userId) {
+      if (options.textTo) return [];
       const { data, error } = await supabaseAdmin
         .from("push_tokens")
         .select("token, platform")
@@ -59,6 +62,7 @@ export async function deliverAlert(options: {
     },
     deactivateToken: deactivatePushToken,
     async getPhone(userId) {
+      if (options.textTo) return options.textTo;
       const { data, error } = await supabaseAdmin
         .from("users")
         .select("phone")
