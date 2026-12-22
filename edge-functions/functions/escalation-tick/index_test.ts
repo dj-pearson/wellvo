@@ -272,3 +272,19 @@ Deno.test("earlier outcomes that cannot be read do not stop the alert", async ()
   const result = await run(3, (t, url) => t === "notification_log" ? down : list(t, url));
   assertEquals(result, { status: 200, texts: 1 });
 });
+
+// TOP-026. The request goes with the account, while the alert is already on its way.
+Deno.test("nobody is alerted about someone whose account is gone", async () => {
+  const list = viewers(["viewer-1"]);
+  for (const step of [1, 2, 3]) {
+    for (const none of [ok([]), noRow]) {
+      const result = await run(step, (t, url) => t === "checkin_requests" ? none : list(t, url));
+      assertEquals(result, { status: 200, texts: 0 });
+      assertEquals(writes, []);
+    }
+  }
+});
+
+Deno.test("a request that could not be read is no reason to stay quiet", async () => {
+  assertEquals(await run(2, (t) => t === "checkin_requests" ? down : undefined), { status: 200, texts: 1 });
+});

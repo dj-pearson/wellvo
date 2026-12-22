@@ -15,6 +15,7 @@ struct GetStartedChoiceView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var authViewModel: AuthViewModel
     @State private var showSignOutConfirm = false
+    @State private var showDeleteAccount = false
 
     var body: some View {
         ZStack {
@@ -32,6 +33,7 @@ struct GetStartedChoiceView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+        .accountDeletion(.noFamily, isPresented: $showDeleteAccount)
     }
 
     private var choices: some View {
@@ -79,6 +81,8 @@ struct GetStartedChoiceView: View {
             Button("Sign out") { showSignOutConfirm = true }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            Button("Delete account", role: .destructive) { showDeleteAccount = true }
+                .font(.footnote)
                 .padding(.bottom, 16)
         }
     }

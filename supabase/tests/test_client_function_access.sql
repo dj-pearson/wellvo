@@ -228,7 +228,7 @@ BEGIN
         'record_app_store_transaction', 'active_app_store_addons', 'increment_max_receivers', 'increment_max_viewers',
         'request_text_receiver', 'untold_text_consents', 'email_address_for', 'redeem_invite', 'text_channel_for',
         'move_text_receiver_to_app', 'accept_text_consent', 'claim_sms_inbound', 'text_context', 'account_for_phone', 'record_sms_opt_out',
-        'record_sms_opt_in'] LOOP
+        'record_sms_opt_in', 'claim_departure_notice'] LOOP
         ASSERT (SELECT bool_and(has_function_privilege('service_role', oid, 'EXECUTE')) FROM app_function WHERE proname = r),
             'service_role ' || r;
     END LOOP;

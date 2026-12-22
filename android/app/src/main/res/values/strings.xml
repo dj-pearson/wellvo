@@ -128,7 +128,9 @@
 
     <!-- Deleting an account that has no family of its own -->
     <string name="delete_account_title">Delete account</string>
-    <string name="delete_account_body">This permanently deletes your account and your check-in history. Your family will no longer hear from you through Daily OK. This cannot be undone.</string>
+    <string name="delete_account_body">This permanently deletes your account and your check-in history. You won\'t be asked to check in any more, and your family won\'t be alerted if something is wrong. We\'ll tell the person who set up your family that you have left Daily OK. This cannot be undone.</string>
+    <string name="delete_account_body_viewer">This permanently deletes your account. You won\'t get your family\'s alerts any more. We\'ll tell the person who set up the family that you have left Daily OK. This cannot be undone.</string>
+    <string name="delete_account_body_no_family">This permanently deletes your account and everything saved with it. This cannot be undone.</string>
     <string name="delete_account_confirm">Delete my account</string>
     <string name="delete_account_keep">Keep it</string>
 

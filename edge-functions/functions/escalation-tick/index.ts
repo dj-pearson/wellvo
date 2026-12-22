@@ -187,14 +187,15 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
 
   // pg_cron advanced this step and POSTed here; the receiver may have checked
   // in during that gap. Alerting now would tell the owner someone missed a
-  // check-in they had just made.
+  // check-in they had just made. A request that no longer exists went with the
+  // account of the person it was for, and nobody missed anything (TOP-026).
   if (request_id && escalation_step != null) {
-    const { data: current } = await supabaseAdmin
+    const { data: current, error: currentError } = await supabaseAdmin
       .from("checkin_requests")
       .select("status")
       .eq("id", request_id)
       .maybeSingle();
-    if (current && current.status !== "pending") {
+    if (!lookupFailed(currentError) && current?.status !== "pending") {
       return new Response(
         JSON.stringify({ success: true, skipped: "request_not_pending", escalation_step }),
         { headers: { "Content-Type": "application/json" } }

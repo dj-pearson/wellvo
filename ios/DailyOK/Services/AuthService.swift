@@ -357,6 +357,15 @@ actor AuthService {
         try await supabase.auth.signOut()
     }
 
+    /// Erases the signed-in account on the server, which also tells the family's
+    /// owner. The caller signs out afterwards.
+    func deleteAccount() async throws {
+        let userId = try await supabase.auth.session.user.id
+        try await supabase
+            .rpc("delete_user_account", params: ["p_user_id": userId.uuidString])
+            .execute()
+    }
+
     /// Resolve the signed-in user's profile.
     ///
     /// Returns `nil` ONLY when there is no auth session (genuinely signed out).

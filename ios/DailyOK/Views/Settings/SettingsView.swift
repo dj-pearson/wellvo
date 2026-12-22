@@ -11,7 +11,6 @@ struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var showDeleteConfirmation = false
-    @State private var deleteConfirmText = ""
     @State private var showSignOutConfirmation = false
     @State private var showManageSubscriptions = false
     @State private var isExportingData = false
@@ -19,7 +18,6 @@ struct SettingsView: View {
     @State private var showExportSheet = false
     @State private var isRestoring = false
     @State private var restoreOutcome: RestoreOutcome?
-    @State private var isDeleting = false
     @AppStorage(EscalationActivityManager.toggleKey) private var liveActivitiesEnabled = true
 
     private var isOwner: Bool { appState.currentUserRole == .owner }
@@ -68,33 +66,7 @@ struct SettingsView: View {
             } message: {
                 Text("Are you sure you want to sign out? You'll need to sign in again to access your family.")
             }
-            .alert("Delete Account", isPresented: $showDeleteConfirmation) {
-                // Require the user to type DELETE so this irreversible action
-                // can't be triggered by a single mistaken tap.
-                TextField("Type DELETE to confirm", text: $deleteConfirmText)
-                    .textInputAutocapitalization(.characters)
-                Button("Delete Everything", role: .destructive) {
-                    DailyOKHaptics.warning()
-                    deleteConfirmText = ""
-                    Task { await deleteAccount() }
-                }
-                .disabled(deleteConfirmText != "DELETE")
-                if subscriptionService.currentTier != .free {
-                    // Deleting the account can't cancel an App Store
-                    // subscription — offer Apple's management sheet instead of
-                    // letting billing continue unnoticed.
-                    Button("Manage Subscription") {
-                        deleteConfirmText = ""
-                        showManageSubscriptions = true
-                    }
-                }
-                Button("Cancel", role: .cancel) { deleteConfirmText = "" }
-            } message: {
-                // A single Text: alert messages only render Text reliably.
-                Text(subscriptionService.currentTier != .free
-                     ? LocalizedStringKey("This will permanently delete your account, your family group, all check-in history, and remove all members. It does NOT cancel your App Store subscription — tap Manage Subscription to cancel it first, or you may keep being billed. Type DELETE to confirm. This action cannot be undone.")
-                     : LocalizedStringKey("This will permanently delete your account, your family group, all check-in history, and remove all members. Type DELETE to confirm. This action cannot be undone."))
-            }
+            .accountDeletion(.owner, isPresented: $showDeleteConfirmation)
             .task {
                 await authViewModel.checkAppleLinkStatus()
             }
@@ -124,9 +96,8 @@ struct SettingsView: View {
             } message: { outcome in
                 Text(outcome.alertMessage)
             }
-            // settingsError is set on Export / Delete Account / not-signed-in but
-            // was rendered nowhere — a silently-failed Delete Account is serious.
-            // Surface it (VoiceOver announces alerts) — US-IOS094.
+            // settingsError is set on Export / not-signed-in but was rendered
+            // nowhere. Surface it (VoiceOver announces alerts) — US-IOS094.
             .alert("Something went wrong", isPresented: Binding(
                 get: { settingsError != nil },
                 set: { if !$0 { settingsError = nil } }
@@ -356,15 +327,8 @@ struct SettingsView: View {
             Button(role: .destructive) {
                 showDeleteConfirmation = true
             } label: {
-                HStack {
-                    Text("Delete Account")
-                    Spacer()
-                    if isDeleting {
-                        ProgressView()
-                    }
-                }
+                Text("Delete Account")
             }
-            .disabled(isDeleting)
         } footer: {
             if subscriptionService.currentTier != .free {
                 Text("Permanently deletes your account, family, and all associated data. This cannot be undone. Deleting your account does not cancel your App Store subscription — cancel it in Manage Subscription.")
@@ -425,24 +389,6 @@ struct SettingsView: View {
         let outcome = await subscriptionService.restorePurchases()
         isRestoring = false
         restoreOutcome = outcome
-    }
-
-    private func deleteAccount() async {
-        guard !isDeleting else { return }
-        isDeleting = true
-        defer { isDeleting = false }
-        guard let session = try? await SupabaseService.shared.client.auth.session else {
-            settingsError = DailyOKError.auth("Not signed in").localizedDescription
-            return
-        }
-        do {
-            try await SupabaseService.shared.client
-                .rpc("delete_user_account", params: ["p_user_id": session.user.id.uuidString])
-                .execute()
-            await authViewModel.signOut()
-        } catch {
-            settingsError = DailyOKError.network(error).localizedDescription
-        }
     }
 }
 
