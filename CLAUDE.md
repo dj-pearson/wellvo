@@ -257,6 +257,12 @@ iOS and Android both persist data on-device (Keychain / EncryptedSharedPreferenc
 
 - Never delete or rename product IDs in App Store Connect / Play Console; create new ones and migrate.
 - The mapping from store product ID → tier is checked in `supabase/migrations` and edge function code; keep all historical product IDs recognized as long as any subscriber may still hold one.
+- App Store Server Notifications V2 are how a renewal reaches us when nobody opens the app. Both URLs in App Store Connect (App Information > App Store Server Notifications) must point at this route, version 2:
+  - Production: `https://functions.dailyok.net/app-store-notifications`
+  - Sandbox: `https://functions.dailyok.net/app-store-notifications`
+- That route has no JWT or shared secret: Apple's signature on the body is the authentication (`edge-functions/shared/app-store-jws.ts`). `apply_app_store_notification()` (00059) stores each notification by its `notificationUUID` with the outcome in `app_store_notifications`.
+- `families.subscription_status = 'cancelled'` means "will not renew", not "ended": check-ins go on to `subscription_expires_at` and through the 7-day grace. Decide who gets prompts with `subscription_allows_checkins()`, never with a list of statuses.
+- `receiver_settings.deactivated_reason = 'subscription_expired'` marks receivers the nightly job turned off. Only those come back when the family returns to `active`; anything else that sets `is_active = FALSE` must leave it NULL.
 
 ### Authoring checklist for a PR that touches persistent state
 

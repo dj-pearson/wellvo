@@ -26,6 +26,11 @@ export function subscriptionVerificationMode(): VerificationMode {
   return parseVerificationMode(Deno.env.get("SUBSCRIPTION_VERIFICATION_MODE"));
 }
 
+/** The app whose purchases this server accepts. */
+export function appleBundleId(): string {
+  return Deno.env.get("APPLE_BUNDLE_ID") || "com.wellvo.ios";
+}
+
 export type TransactionCheck =
   | { ok: true; transaction: AppStoreTransaction }
   | { ok: false; reason: JwsFailure | "missing" | "product_mismatch" | "account_mismatch"; detail?: string };
@@ -41,7 +46,7 @@ export async function checkSignedTransaction(
 
   let transaction: AppStoreTransaction;
   try {
-    transaction = await verify(jws, { bundleId: Deno.env.get("APPLE_BUNDLE_ID") || "com.wellvo.ios" });
+    transaction = await verify(jws, { bundleId: appleBundleId() });
   } catch (error) {
     return error instanceof AppStoreJwsError
       ? { ok: false, reason: error.reason, detail: error.message }
