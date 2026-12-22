@@ -175,13 +175,18 @@ BEGIN
         AND rs.quiet_hours_start = '22:00', rs::text;
 END $$;
 
--- A smaller plan can take the friends away, and the owner is then told.
+-- A smaller plan takes friends away down to the free one (00066), and never says that
+-- someone is alerted when nobody is.
 DO $$
-DECLARE v_owner UUID := pg_temp.person(); v_family UUID := pg_temp.family(v_owner);
+DECLARE v_owner UUID := pg_temp.person(); v_family UUID := pg_temp.family(v_owner); v JSONB;
 BEGIN
     PERFORM pg_temp.join_family(v_family, 'viewer');
-    ASSERT pg_temp.set_mode(v_owner, v_family, 'solo')->'nobody_to_alert' = 'false';
+    PERFORM pg_temp.join_family(v_family, 'viewer');
+    ASSERT pg_temp.set_mode(v_owner, v_family, 'solo')->>'viewer_count' = '2';
     UPDATE families SET max_viewers = 0 WHERE id = v_family;
+    v := pg_temp.set_mode(v_owner, v_family, 'solo');
+    ASSERT v->>'viewer_count' = '1' AND v->'nobody_to_alert' = 'false', v::text;
+    UPDATE family_members SET status = 'deactivated' WHERE family_id = v_family AND role = 'viewer';
     ASSERT pg_temp.set_mode(v_owner, v_family, 'solo')->'nobody_to_alert' = 'true';
 END $$;
 

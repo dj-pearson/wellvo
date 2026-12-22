@@ -193,6 +193,9 @@ actor FamilyService {
             .select()
             .eq("user_id", value: session.user.id.uuidString)
             .eq("status", value: MemberStatus.active.rawValue)
+            // The enum's order is owner, receiver, viewer. Someone who checks in to one
+            // family and gets alerts about another needs the check-in screen.
+            .order("role")
             .limit(1)
             .execute()
             .value
@@ -289,6 +292,9 @@ actor FamilyService {
 
     /// Accept an invite link. Returns what the server says about the family
     /// joined (both fields are nil against an older backend).
+    ///
+    /// `accepts_viewer`, here and below: this build opens the viewer home for a viewer
+    /// invite. Without it the server refuses those and asks for an app update.
     @discardableResult
     func acceptInvite(token: String) async throws -> JoinDetails {
         let response: JoinDetailsResponse = try await EdgeFunctionsClient.invoke(
@@ -297,9 +303,14 @@ actor FamilyService {
                 "action": "accept",
                 "token": token,
                 "timezone": TimeZone.current.identifier,
+                "accepts_viewer": "true",
             ]
         )
-        return JoinDetails(checkinTime: response.checkinTime, ownerName: response.ownerName)
+        return JoinDetails(
+            checkinTime: response.checkinTime,
+            ownerName: response.ownerName,
+            role: UserRole(joinedAs: response.role)
+        )
     }
 
     /// Redeem a 6-digit pairing code (iPad / alternate-device setup).
@@ -307,7 +318,7 @@ actor FamilyService {
     func redeemPairingCode(_ code: String) async throws -> RedeemCodeResponse {
         try await EdgeFunctionsClient.invoke(
             "redeem-code",
-            body: ["code": code, "timezone": TimeZone.current.identifier]
+            body: ["code": code, "timezone": TimeZone.current.identifier, "accepts_viewer": "true"]
         )
     }
 
@@ -318,7 +329,7 @@ actor FamilyService {
         // local time from the first day (optional field; older servers ignore it).
         let data: AutoJoinResponse = try await EdgeFunctionsClient.invoke(
             "auto-join",
-            body: ["timezone": TimeZone.current.identifier]
+            body: ["timezone": TimeZone.current.identifier, "accepts_viewer": "true"]
         )
 
         // A match with no family_id is not actionable — emitting an empty string
@@ -450,18 +461,21 @@ struct AutoJoinResult {
     var ownerName: String? = nil
 }
 
-/// What a successful join tells the receiver's onboarding screen.
+/// What a successful join tells the onboarding screen.
 struct JoinDetails {
     let checkinTime: String?
     let ownerName: String?
+    let role: UserRole
 }
 
 /// Raw decode of a successful invite-receiver accept.
 struct JoinDetailsResponse: Decodable {
     let checkinTime: String?
     let ownerName: String?
+    let role: String?
 
     enum CodingKeys: String, CodingKey {
+        case role
         case checkinTime = "checkin_time"
         case ownerName = "owner_name"
     }

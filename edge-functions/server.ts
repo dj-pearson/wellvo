@@ -56,6 +56,7 @@ import { handleAppStoreNotifications } from "./functions/app-store-notifications
 import { handleSubscriptionWebhook } from "./functions/subscription-webhook/index.ts";
 import { handleInviteReceiver } from "./functions/invite-receiver/index.ts";
 import { handleInviteNudge } from "./functions/invite-nudge/index.ts";
+import { handleFamilyViewers } from "./functions/family-viewers/index.ts";
 import { handleSubscriptionCancellation } from "./functions/subscription-cancellation/index.ts";
 import { handleConfirmDelivery } from "./functions/confirm-delivery/index.ts";
 import { handleReportLocation } from "./functions/report-location/index.ts";
@@ -108,6 +109,7 @@ const routes: Record<string, FunctionHandler> = {
   "/subscription-webhook": handleSubscriptionWebhook,
   "/invite-receiver": handleInviteReceiver,
   "/invite-nudge": handleInviteNudge,
+  "/family-viewers": handleFamilyViewers,
   "/subscription-cancellation": handleSubscriptionCancellation,
   "/confirm-delivery": handleConfirmDelivery,
   "/report-location": handleReportLocation,

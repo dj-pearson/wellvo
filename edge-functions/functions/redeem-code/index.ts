@@ -2,11 +2,12 @@ import { supabaseAdmin } from "../../shared/supabase.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 import { isValidTimezone } from "../../shared/validation.ts";
 import { logError } from "../../shared/logger.ts";
-import { LIMIT_REACHED_MESSAGE, redeemInvite } from "../../shared/join-family.ts";
+import { joinRefusal, limitReachedMessage, redeemInvite } from "../../shared/join-family.ts";
 
 interface RedeemRequest {
   code: string;
   timezone?: string;
+  accepts_viewer?: unknown;
 }
 
 // Failed attempts allowed per user in the lockout window. Mirrors
@@ -86,7 +87,7 @@ export async function handleRedeemCode(
   // Look up a matching, unused, non-expired invite by pairing code
   const { data: invite, error: inviteError } = await supabaseAdmin
     .from("invite_tokens")
-    .select("id")
+    .select("id, role")
     .eq("pairing_code", code)
     .is("used_by", null)
     .gt("expires_at", new Date().toISOString())
@@ -101,6 +102,9 @@ export async function handleRedeemCode(
   }
 
   await recordAttempt(userId, ip, true);
+
+  const refusal = joinRefusal(invite.role, body);
+  if (refusal) return json(refusal, 403);
 
   const result = await redeemInvite(invite.id, userId, body.timezone);
 
@@ -122,7 +126,7 @@ export async function handleRedeemCode(
         role: result.role,
       });
     case "limit_reached":
-      return json({ error: LIMIT_REACHED_MESSAGE, reason: "limit_reached" }, 403);
+      return json({ error: limitReachedMessage(invite.role), reason: "limit_reached" }, 403);
     case "invalid":
       // Redeemed or expired between the lookup and the join.
       return json({ error: "Invalid or expired code. Please check and try again." }, 400);

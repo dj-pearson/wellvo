@@ -55,8 +55,22 @@ describe('Invite page', () => {
   })
 
   it('never puts a malformed token or code on the page', () => {
-    expect(readInvite('not-hex"><script>', '?code=12ab')).toEqual({ token: null, code: null })
-    expect(readInvite(undefined, '?token=abc&code=1234567')).toEqual({ token: null, code: null })
+    expect(readInvite('not-hex"><script>', '?code=12ab')).toEqual({ token: null, code: null, forAlerts: false })
+    expect(readInvite(undefined, '?token=abc&code=1234567')).toEqual({ token: null, code: null, forAlerts: false })
+  })
+
+  it('tells someone invited to get alerts that they do not check in', () => {
+    renderAt(`/invite/${TOKEN}?code=123456&for=alerts`)
+    expect(screen.getByText(/alerted if a check-in is missed/)).toBeInTheDocument()
+    expect(screen.queryByText(/I'm OK/)).not.toBeInTheDocument()
+    expect(screen.getByText('123456')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open Daily OK' })).toHaveAttribute('href', `dailyok://invite?token=${TOKEN}`)
+  })
+
+  it('keeps the check-in wording for every other invite', () => {
+    renderAt(`/invite/${TOKEN}?code=123456`)
+    expect(screen.getByText("I'm OK")).toBeInTheDocument()
+    expect(screen.queryByText(/alerted if/)).not.toBeInTheDocument()
   })
 
   it('is noindex', () => {

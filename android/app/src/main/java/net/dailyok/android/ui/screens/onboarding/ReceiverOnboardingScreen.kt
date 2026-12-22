@@ -103,15 +103,18 @@ fun ReceiverOnboardingScreen(
                                 receiverName = state.receiverName,
                                 ownerName = state.ownerName,
                                 checkinTime = state.checkinTime,
+                                isViewer = state.isViewer,
                                 isLoading = state.isLoading,
                                 errorMessage = state.errorMessage,
                                 onContinue = viewModel::advance
                             )
                         }
                         1 -> NotificationsStep(
+                            isViewer = state.isViewer,
                             onPermissionResult = viewModel::onNotificationPermissionResult
                         )
                         2 -> CompleteStep(
+                            isViewer = state.isViewer,
                             notificationDenied = state.notificationDenied,
                             onStart = {
                                 viewModel.markComplete()
@@ -210,6 +213,7 @@ private fun WelcomeStep(
     receiverName: String,
     ownerName: String?,
     checkinTime: String?,
+    isViewer: Boolean,
     isLoading: Boolean,
     errorMessage: String?,
     onContinue: () -> Unit
@@ -252,7 +256,7 @@ private fun WelcomeStep(
     }
 
     Text(
-        text = stringResource(R.string.receiver_onboarding_body),
+        text = stringResource(if (isViewer) R.string.viewer_onboarding_body else R.string.receiver_onboarding_body),
         style = MaterialTheme.typography.bodyLarge,
         textAlign = TextAlign.Center,
         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -294,6 +298,7 @@ private fun WelcomeStep(
 
 @Composable
 private fun NotificationsStep(
+    isViewer: Boolean,
     onPermissionResult: (Boolean) -> Unit
 ) {
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -312,7 +317,7 @@ private fun NotificationsStep(
     Spacer(modifier = Modifier.height(24.dp))
 
     Text(
-        text = stringResource(R.string.receiver_onboarding_notifications_title),
+        text = stringResource(if (isViewer) R.string.viewer_onboarding_notifications_title else R.string.receiver_onboarding_notifications_title),
         style = MaterialTheme.typography.headlineMedium,
         textAlign = TextAlign.Center
     )
@@ -320,7 +325,7 @@ private fun NotificationsStep(
     Spacer(modifier = Modifier.height(16.dp))
 
     Text(
-        text = stringResource(R.string.receiver_onboarding_notifications_body),
+        text = stringResource(if (isViewer) R.string.viewer_onboarding_notifications_body else R.string.receiver_onboarding_notifications_body),
         style = MaterialTheme.typography.bodyLarge,
         textAlign = TextAlign.Center,
         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -353,6 +358,7 @@ private fun NotificationsStep(
 
 @Composable
 private fun CompleteStep(
+    isViewer: Boolean,
     notificationDenied: Boolean,
     onStart: () -> Unit
 ) {
@@ -374,7 +380,7 @@ private fun CompleteStep(
     Spacer(modifier = Modifier.height(16.dp))
 
     Text(
-        text = stringResource(R.string.receiver_onboarding_complete_body),
+        text = stringResource(if (isViewer) R.string.viewer_onboarding_complete_body else R.string.receiver_onboarding_complete_body),
         style = MaterialTheme.typography.bodyLarge,
         textAlign = TextAlign.Center,
         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -383,7 +389,7 @@ private fun CompleteStep(
     if (notificationDenied) {
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = stringResource(R.string.receiver_onboarding_notifications_hint),
+            text = stringResource(if (isViewer) R.string.viewer_onboarding_notifications_hint else R.string.receiver_onboarding_notifications_hint),
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.tertiary

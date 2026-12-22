@@ -9,6 +9,8 @@ struct PairingCodeEntryView: View {
     @State private var isSubmitting = false
     @State private var errorMessage: String?
     @State private var joinedSuccessfully = false
+    /// What they joined as. A viewer gets alerts and doesn't check in.
+    @State private var role: UserRole = .receiver
     // nil until the server tells us the real time — never assert a fabricated
     // "8:00 AM" the receiver might not actually be scheduled for (US-IOS112).
     @State private var checkinTimeDisplay: String?
@@ -156,18 +158,26 @@ struct PairingCodeEntryView: View {
                 .fontWeight(.bold)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)
 
-            Text(checkinTimeDisplay.map { "Your daily check-in is at **\($0)**.\nJust tap \"I'm OK\" when you get the notification." }
-                 ?? "We'll remind you each day.\nJust tap \"I'm OK\" when you get the notification.")
+            successMessage
                 .font(.title3)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)
                 .padding(.horizontal, 32)
 
-            Button("Start Checking In") {
-                appState.showPairingCodeEntry = false
-                appState.isOnboarding = false
-                appState.currentUserRole = .receiver
+            Button(role == .viewer ? "Done" : "Start Checking In") {
+                Task {
+                    // Joining by code has no notifications step, and without the
+                    // permission neither the reminder nor the alert arrives. The
+                    // system asks only once, so this is silent if it already did.
+                    _ = try? await PushNotificationService.shared.requestPermission()
+                    // This screen can also open for someone who already has a home
+                    // (they signed in again to enter a code). Theirs comes first.
+                    let home = (try? await FamilyService.shared.getCurrentUserRole()) ?? role
+                    appState.showPairingCodeEntry = false
+                    appState.isOnboarding = false
+                    appState.currentUserRole = home
+                }
             }
             .buttonStyle(.borderedProminent)
             .tint(DailyOKColor.green500)
@@ -177,6 +187,14 @@ struct PairingCodeEntryView: View {
         .padding(.horizontal, 12)
         .glassCard(style: .regular, radius: DailyOKGlass.radiusLarge, elevation: DailyOKElevation.level3)
         .padding(.horizontal, 24)
+    }
+
+    private var successMessage: Text {
+        if role == .viewer {
+            return Text("We'll alert you if a daily check-in is missed.\nYou don't need to check in yourself.")
+        }
+        return Text(checkinTimeDisplay.map { "Your daily check-in is at **\($0)**.\nJust tap \"I'm OK\" when you get the notification." }
+                    ?? "We'll remind you each day.\nJust tap \"I'm OK\" when you get the notification.")
     }
 
     // MARK: - Submit
@@ -234,6 +252,7 @@ struct PairingCodeEntryView: View {
             } else if response.success == true {
                 failedAttempts = 0
                 lockoutUntilEpoch = 0
+                role = UserRole(joinedAs: response.role)
                 if let time = response.checkinTime {
                     checkinTimeDisplay = formatCheckinTimeForDisplay(time)
                 }

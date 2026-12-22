@@ -69,6 +69,13 @@
     <string name="receiver_onboarding_notifications_hint">You can enable notifications later in Settings to get check-in reminders.</string>
     <string name="receiver_onboarding_start">Start Using Daily OK</string>
 
+    <!-- The same screens for someone who gets alerts and doesn't check in -->
+    <string name="viewer_onboarding_body">We\'ll alert you if a daily check-in is missed. You don\'t need to check in yourself.</string>
+    <string name="viewer_onboarding_notifications_title">Get the alert</string>
+    <string name="viewer_onboarding_notifications_body">The alert is a notification. Without it, you could miss that someone hasn\'t checked in.</string>
+    <string name="viewer_onboarding_complete_body">If a check-in is missed, you\'ll hear from us. You can open the app at any time to see how things are.</string>
+    <string name="viewer_onboarding_notifications_hint">Notifications are off, so you won\'t be alerted on this phone. You can turn them on in Settings.</string>
+
     <!-- Receiver Home Screen -->
     <string name="receiver_offline_banner">You\'re offline. Check-ins will be saved and synced later.</string>
     <string name="receiver_pending_sync">%1$d check-in(s) pending sync</string>

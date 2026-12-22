@@ -9,6 +9,7 @@ import { PLAY_BUTTON_LABEL, playInviteUrl } from '../lib/playStore'
 /**
  * Landing page for the link an owner texts to a receiver:
  * https://dailyok.net/invite/<token>?code=<6-digit setup code>
+ * or, with &for=alerts, to someone who is alerted when a check-in is missed.
  *
  * When Universal Links / App Links are set up and the app is installed, the OS
  * opens the app directly and this page is never seen. Otherwise this is where
@@ -29,7 +30,7 @@ const noSubscribe = () => () => {}
 export default function Invite() {
   const { token: pathToken } = useParams()
   const { search } = useLocation()
-  const { token, code } = useMemo(() => readInvite(pathToken, search), [pathToken, search])
+  const { token, code, forAlerts } = useMemo(() => readInvite(pathToken, search), [pathToken, search])
 
   // Prerendered HTML can't know the visitor's phone, so the server snapshot
   // renders the iPhone copy; after hydration an Android visitor gets the Play
@@ -61,8 +62,18 @@ export default function Invite() {
       <div className="container invite-inner">
         <h1>You're invited to Daily OK</h1>
         <p className="invite-lead">
-          Someone in your family would like a quick check-in with you each day.
-          You tap <strong>I'm OK</strong> once — that's it.
+          {forAlerts ? (
+            <>
+              Someone who checks in with Daily OK every day, or looks after someone
+              who does, would like you to be alerted if a check-in is missed. You
+              don't need to check in yourself.
+            </>
+          ) : (
+            <>
+              Someone in your family would like a quick check-in with you each day.
+              You tap <strong>I'm OK</strong> once — that's it.
+            </>
+          )}
         </p>
 
         <ol className="invite-steps">
@@ -85,6 +96,7 @@ export default function Invite() {
                 : platform === 'android'
                 ? "Daily OK is iPhone-only for now, so it won't install on this phone. Open this invite on an iPhone or iPad instead."
                 : 'Daily OK is available for iPhone and iPad.'}
+              {forAlerts && ' If you already have it, update it first.'}
             </p>
           </li>
 
@@ -93,6 +105,7 @@ export default function Invite() {
             <p>
               Sign in with the phone number this text was sent to, and you're
               connected automatically.
+              {forAlerts && ' Allow notifications when it asks, so the alert reaches you.'}
             </p>
             <a className="btn btn-secondary" href={openInAppHref}>
               Open Daily OK

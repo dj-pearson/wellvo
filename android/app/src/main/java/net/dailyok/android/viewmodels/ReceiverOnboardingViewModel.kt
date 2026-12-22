@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import net.dailyok.android.data.models.FamilyMember
 import net.dailyok.android.data.models.ReceiverSettings
+import net.dailyok.android.data.models.UserRole
 import androidx.compose.runtime.Immutable
 import javax.inject.Inject
 
@@ -28,7 +29,9 @@ data class ReceiverOnboardingUiState(
     /** The invite couldn't be redeemed; offer Try Again / Back, never "all set". */
     val joinFailed: Boolean = false,
     /** Who they joined, from the server ("Mom", "The Smiths"). */
-    val ownerName: String? = null
+    val ownerName: String? = null,
+    /** They get alerts and don't check in. */
+    val isViewer: Boolean = false
 )
 
 @HiltViewModel
@@ -48,17 +51,15 @@ class ReceiverOnboardingViewModel @Inject constructor(
             try {
                 val userId = supabase.auth.currentUserOrNull()?.id ?: return@launch
 
-                // Active only, first row: a receiver who was removed and
+                // Active only: a receiver who was removed and
                 // re-invited has two rows, and decodeSingleOrNull threw on them.
                 val member = supabase.postgrest.from("family_members")
                     .select {
                         filter { eq("user_id", userId) }
-                        filter { eq("role", "receiver") }
                         filter { eq("status", "active") }
-                        limit(1)
                     }
                     .decodeList<FamilyMember>()
-                    .firstOrNull()
+                    .let { all -> all.firstOrNull { it.role == UserRole.Receiver } ?: all.firstOrNull() }
 
                 if (member != null) {
                     val settings = supabase.postgrest.from("receiver_settings")
@@ -75,6 +76,7 @@ class ReceiverOnboardingViewModel @Inject constructor(
 
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
+                        isViewer = member.role == UserRole.Viewer,
                         receiverName = user?.displayName ?: "",
                         checkinTime = _uiState.value.checkinTime
                             ?: settings?.checkinTime?.let { formatTime(it) }
@@ -112,6 +114,7 @@ class ReceiverOnboardingViewModel @Inject constructor(
                 val joined = familyService.acceptInvite(token)
                 _uiState.value = _uiState.value.copy(
                     checkinTime = joined.checkinTime?.let { formatTime(it) },
+                    isViewer = joined.role == "viewer",
                     ownerName = joined.ownerName?.takeIf { it.isNotBlank() && it != "User" }
                 )
                 loadReceiverSettings()

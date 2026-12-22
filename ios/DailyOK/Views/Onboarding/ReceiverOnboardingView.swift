@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Simplified onboarding flow for Receivers.
+/// Simplified onboarding flow for Receivers, and for viewers, who get alerts and
+/// don't check in.
 /// Supports two paths:
 /// 1. Token-based (deep link) — accepts invite via token
 /// 2. Auto-join (phone match) — invite already accepted by auto-join endpoint
@@ -20,6 +21,10 @@ struct ReceiverOnboardingView: View {
     @State private var joinFailed = false
     /// True once the receiver was asked for notification permission and denied it.
     @State private var notificationDenied = false
+    /// What they joined as. Decides the words here and the home that opens after.
+    @State private var role: UserRole = .receiver
+
+    private var isViewer: Bool { role == .viewer }
 
     /// Nil when using auto-join (phone match) flow.
     let inviteToken: String?
@@ -93,18 +98,32 @@ struct ReceiverOnboardingView: View {
                 .fontWeight(.bold)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)
 
-            Text(checkinTimeDisplay.map { "Every day at **\($0)**, we'll send you a notification." }
-                 ?? "We'll remind you each day with a notification.")
-                .font(.title3)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            if isViewer {
+                Text("We'll alert you if a daily check-in is missed.")
+                    .font(.title3)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
 
-            Text("Just tap **\"I'm OK\"** and that's it.\nNo setup. No learning curve.")
-                .font(.body)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                Text("You don't need to check in yourself.")
+                    .font(.body)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            } else {
+                Text(checkinTimeDisplay.map { "Every day at **\($0)**, we'll send you a notification." }
+                     ?? "We'll remind you each day with a notification.")
+                    .font(.title3)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+
+                Text("Just tap **\"I'm OK\"** and that's it.\nNo setup. No learning curve.")
+                    .font(.body)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            }
 
             if let error = errorMessage {
                 Text(error)
@@ -174,7 +193,9 @@ struct ReceiverOnboardingView: View {
                 .fontWeight(.bold)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)
 
-            Text("We need to send you a notification each day so you can check in.\n\nWithout this, your family won't know you're OK.")
+            Text(isViewer
+                 ? "The alert is a notification.\n\nWithout it, you could miss that someone hasn't checked in."
+                 : "We need to send you a notification each day so you can check in.\n\nWithout this, your family won't know you're OK.")
                 .font(.body)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -184,7 +205,9 @@ struct ReceiverOnboardingView: View {
                 // The system won't re-prompt once denied — guide to Settings rather
                 // than silently advancing to "All set" with no daily reminder.
                 VStack(spacing: 16) {
-                    Label("Notifications are turned off. You won't get your daily check-in reminder until you turn them on in Settings.",
+                    Label(isViewer
+                          ? "Notifications are turned off. You won't be alerted on this phone until you turn them on in Settings."
+                          : "Notifications are turned off. You won't get your daily check-in reminder until you turn them on in Settings.",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.body)
                         .foregroundStyle(DailyOKColor.gold)
@@ -255,17 +278,19 @@ struct ReceiverOnboardingView: View {
                 .fontWeight(.bold)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)
 
-            Text("\(ownerName) will be notified when you check in each day.")
+            Text(isViewer
+                 ? "You're connected with \(ownerName). If a check-in is missed, you'll hear from us."
+                 : "\(ownerName) will be notified when you check in each day.")
                 .font(.title3)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)
 
-            Button("Start Checking In") {
+            Button(isViewer ? "Done" : "Start Checking In") {
                 appState.pendingInviteToken = nil
                 appState.pendingAutoJoin = nil
                 appState.isOnboarding = false
-                appState.currentUserRole = .receiver
+                appState.currentUserRole = role
             }
             .buttonStyle(.borderedProminent)
             .tint(DailyOKColor.green500)
@@ -283,6 +308,7 @@ struct ReceiverOnboardingView: View {
             await acceptInviteByToken(token)
         } else if let autoJoin = appState.pendingAutoJoin {
             // Auto-join flow — invite already accepted server-side
+            role = UserRole(joinedAs: autoJoin.role)
             if let time = autoJoin.checkinTime {
                 checkinTimeDisplay = formatCheckinTimeForDisplay(time)
             }
@@ -296,6 +322,7 @@ struct ReceiverOnboardingView: View {
         isProcessing = true
         do {
             let joined = try await FamilyService.shared.acceptInvite(token: token)
+            role = joined.role
             if let time = joined.checkinTime {
                 checkinTimeDisplay = formatCheckinTimeForDisplay(time)
             }
@@ -306,7 +333,9 @@ struct ReceiverOnboardingView: View {
             joinFailed = false
         } catch let error as EdgeFunctionsClient.HTTPError where error.status == 409 {
             // "Already a member of this family" — e.g. the link tapped twice.
-            // They are linked; carry on rather than show a failure.
+            // They are linked; carry on rather than show a failure. This answer
+            // has no role, so ask for it.
+            role = (try? await FamilyService.shared.getCurrentUserRole()) ?? role
             errorMessage = nil
             joinFailed = false
         } catch {

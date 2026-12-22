@@ -38,6 +38,20 @@ class ApiServiceTest {
         assertFalse("slot_key" in backend.callsTo("process-checkin-response").single().json)
     }
 
+    /** The server refuses a viewer invite to an app that doesn't say it has a viewer home. */
+    @Test
+    fun `every way of joining says this app can open a viewer invite`() = runTest {
+        val backend = FakeBackend()
+        val api = ApiService(backend.client)
+        runCatching { api.acceptInvite("t") }
+        runCatching { api.redeemCode("123456") }
+        runCatching { api.autoJoin() }
+
+        for (function in listOf("invite-receiver", "redeem-code", "auto-join")) {
+            assertEquals(function, "true", backend.callsTo(function).single().json["accepts_viewer"]?.jsonPrimitive?.content)
+        }
+    }
+
     @Test
     fun `a request from the background uses the stored session, not the anon key`() = runTest {
         val backend = FakeBackend()
