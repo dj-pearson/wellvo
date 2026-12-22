@@ -98,10 +98,7 @@ export async function handleSubscriptionWebhook(
     });
     if (enforce) return rejection(403, "This purchase could not be verified");
   }
-  const purchase = check.ok ? await recordPurchase(check.transaction, userId, enforce) : null;
-  if (purchase instanceof Response) return purchase;
-
-  if (!tierInfo) return handleAddon(product_id, userId, purchase);
+  if (!tierInfo && !check.ok) return handleUnverifiedAddon(product_id, userId);
 
   if (app_account_token) {
     // The appAccountToken is the Supabase user UUID set during purchase.
@@ -123,10 +120,12 @@ export async function handleSubscriptionWebhook(
   }
 
 
-  // Verify the user owns a family
+  // Verify the user owns a family. This comes before recording the purchase, so
+  // that one without an account token is not tied to a receiver who happens to be
+  // signed in on the buyer's device.
   const { data: family } = await supabaseAdmin
     .from("families")
-    .select("id")
+    .select("id, subscription_tier, max_receivers, max_viewers")
     .eq("owner_id", userId)
     .single();
 
@@ -137,12 +136,20 @@ export async function handleSubscriptionWebhook(
     );
   }
 
+  const purchase = check.ok ? await recordPurchase(check.transaction, userId, enforce) : null;
+  if (purchase instanceof Response) return purchase;
+
+  if (!tierInfo) return handleAddon(product_id, userId, family, purchase);
+
   if (purchase?.superseded) {
     return Response.json({ success: true, tier: tierInfo.tier });
   }
 
-  // A plan change rewrites the seat limits, so paid extra seats are added back.
-  const extra = extraSeats(tierInfo.tier, purchase?.activeAddons ?? []);
+  // A plan write replaces the seat limits, and lowering them deactivates the
+  // newest receivers (migration 00005), so paid extra seats are added back. That
+  // includes requests without a verified purchase, which any device still on an
+  // older build sends at each launch.
+  const seats = seatLimits(tierInfo, family, purchase?.activeAddons ?? await lookUpAddons(userId));
 
   // Update the family subscription
   const { error } = await supabaseAdmin
@@ -153,8 +160,7 @@ export async function handleSubscriptionWebhook(
       subscription_expires_at: check.ok
         ? check.transaction.endsAt?.toISOString() ?? null
         : body.expiration_date || null,
-      max_receivers: tierInfo.maxReceivers + extra.receivers,
-      max_viewers: tierInfo.maxViewers + extra.viewers,
+      ...seats,
     })
     .eq("id", family.id);
 
@@ -229,62 +235,86 @@ async function recordPurchase(
   return { superseded, activeAddons: data.active_addons };
 }
 
-/** Add-on seats apply to the Family tiers only, as in increment_max_receivers. */
-function extraSeats(tier: string, activeAddons: string[]): { receivers: number; viewers: number } {
-  const addons = tier === FAMILY.tier || tier === FAMILY_PLUS.tier ? activeAddons : [];
+/** The user's unexpired add-ons, or null when that could not be read. */
+async function lookUpAddons(userId: string): Promise<string[] | null> {
+  const { data, error } = await supabaseAdmin.rpc("active_app_store_addons", { p_user_id: userId });
+  if (!error) return data;
+  // Also the case while this build runs ahead of migration 00058.
+  logError("Could not read add-ons, keeping the current seats", new Error(error.message), { path: PATH, userId });
+  return null;
+}
+
+interface Family {
+  id: string;
+  subscription_tier: string;
+  max_receivers: number;
+  max_viewers: number;
+}
+
+/**
+ * Plan seats plus one per add-on. Add-on seats apply to the Family tiers only, as
+ * in increment_max_receivers. With the add-ons unknown (null) the limits never go
+ * down: the next request corrects them, but nothing would bring back a receiver
+ * deactivated by mistake.
+ */
+function seatLimits(
+  plan: { tier: string; maxReceivers: number; maxViewers: number },
+  current: Family,
+  activeAddons: string[] | null,
+): { max_receivers: number; max_viewers: number } {
+  if (!activeAddons) {
+    return {
+      max_receivers: Math.max(plan.maxReceivers, current.max_receivers),
+      max_viewers: Math.max(plan.maxViewers, current.max_viewers),
+    };
+  }
+  const addons = plan.tier === FAMILY.tier || plan.tier === FAMILY_PLUS.tier ? activeAddons : [];
   return {
-    receivers: addons.filter((id) => ADDON_RECEIVER_IDS.has(id)).length,
-    viewers: addons.filter((id) => ADDON_VIEWER_IDS.has(id)).length,
+    max_receivers: plan.maxReceivers + addons.filter((id) => ADDON_RECEIVER_IDS.has(id)).length,
+    max_viewers: plan.maxViewers + addons.filter((id) => ADDON_VIEWER_IDS.has(id)).length,
   };
+}
+
+/** An add-on without a verified transaction, served as before this check existed. */
+async function handleUnverifiedAddon(productId: string, userId: string): Promise<Response> {
+  const addon = addonKind(productId);
+  const { error } = await supabaseAdmin.rpc(`increment_max_${addon}s`, { p_owner_id: userId });
+  return addonResult(addon, error);
 }
 
 async function handleAddon(
   productId: string,
   userId: string,
+  family: Family,
   purchase: RecordedPurchase | null,
 ): Promise<Response> {
-  const addon = ADDON_RECEIVER_IDS.has(productId) ? "receiver" : "viewer";
-  const error = purchase
-    ? await setSeats(userId, purchase.activeAddons)
-    : (await supabaseAdmin.rpc(`increment_max_${addon}s`, { p_owner_id: userId })).error;
+  if (!purchase) return handleUnverifiedAddon(productId, userId);
+  return addonResult(addonKind(productId), await setSeats(family, purchase.activeAddons));
+}
 
-  if (error) {
-    return new Response(
-      JSON.stringify({ error: `Failed to add ${addon} slot` }),
-      { status: 500, headers: { "Content-Type": "application/json" } }
-    );
-  }
+function addonKind(productId: string): "receiver" | "viewer" {
+  return ADDON_RECEIVER_IDS.has(productId) ? "receiver" : "viewer";
+}
 
-  return new Response(
-    JSON.stringify({ success: true, addon }),
-    { headers: { "Content-Type": "application/json" } }
-  );
+function addonResult(addon: string, error: unknown): Response {
+  return error
+    ? rejection(500, `Failed to add ${addon} slot`)
+    : Response.json({ success: true, addon });
 }
 
 /**
  * Sets the seat limits from the plan and the recorded add-ons. The app sends
  * every add-on again on each launch, so a verified one is counted, not added.
  */
-async function setSeats(userId: string, activeAddons: string[]): Promise<unknown> {
-  const { data: family, error } = await supabaseAdmin
-    .from("families")
-    .select("id, subscription_tier")
-    .eq("owner_id", userId)
-    .maybeSingle();
-  if (error) return error;
+async function setSeats(family: Family, activeAddons: string[]): Promise<unknown> {
+  const plan = [FAMILY, FAMILY_PLUS].find(({ tier }) => tier === family.subscription_tier);
+  if (!plan) return null;
 
-  const plan = [FAMILY, FAMILY_PLUS].find(({ tier }) => tier === family?.subscription_tier);
-  if (!family || !plan) return null;
-
-  const extra = extraSeats(plan.tier, activeAddons);
-  const { error: updateError } = await supabaseAdmin
+  const { error } = await supabaseAdmin
     .from("families")
-    .update({
-      max_receivers: plan.maxReceivers + extra.receivers,
-      max_viewers: plan.maxViewers + extra.viewers,
-    })
+    .update(seatLimits(plan, family, activeAddons))
     .eq("id", family.id)
     // A plan change in between has already set the limits for the new plan.
     .eq("subscription_tier", plan.tier);
-  return updateError;
+  return error;
 }

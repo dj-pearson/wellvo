@@ -7,8 +7,8 @@
 -- the first account to present it owns it, and the row keeps the newest
 -- transaction seen.
 --
--- BACKWARD-COMPATIBLE (CLAUDE.md, section A): one new table and one new
--- function. Edge functions deployed before it do not call it; those deployed
+-- BACKWARD-COMPATIBLE (CLAUDE.md, section A): one new table and two new
+-- functions. Edge functions deployed before it do not call it; those deployed
 -- ahead of it log the missing function and serve the purchase (log mode).
 -- Safe to replay.
 
@@ -38,6 +38,34 @@ ALTER TABLE app_store_transactions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE app_store_transactions FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON TABLE app_store_transactions TO service_role;
 
+-- Product ids of the add-ons a user still holds.
+--
+-- Lowering a family's seat limit deactivates its newest receivers for good
+-- (00005), and nothing tells this server about a renewal until the app sends it.
+-- The plan is often sent first, so an add-on past its date may simply not have
+-- been sent yet. It counts as gone only when both hold:
+--   * it ended over 7 days ago, the grace a plan gets in 00005;
+--   * the app has sent purchases since it ended, at least an hour ago, so a
+--     renewal would have arrived with them.
+-- p_heard_at: when the app last sent purchases, if this call follows a write that
+-- would hide it.
+CREATE OR REPLACE FUNCTION active_app_store_addons(p_user_id UUID, p_heard_at TIMESTAMPTZ DEFAULT NULL)
+RETURNS JSONB
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp AS $$
+    SELECT COALESCE(jsonb_agg(product_id ORDER BY product_id), '[]'::jsonb)
+    FROM app_store_transactions
+    WHERE user_id = p_user_id
+      AND product_id LIKE '%.addon.%'
+      AND (ends_at IS NULL
+           OR ends_at > NOW() - INTERVAL '7 days'
+           OR ends_at >= COALESCE(
+               p_heard_at,
+               (SELECT MAX(updated_at) FROM app_store_transactions
+                WHERE user_id = p_user_id AND updated_at < NOW() - INTERVAL '1 hour'),
+               '-infinity'));
+$$;
+
 -- Returns {"outcome": ..., "active_addons": [product ids]}.
 --   recorded:      new, or the same transaction again. Apply it.
 --   superseded:    a newer transaction of this purchase was already applied.
@@ -57,7 +85,12 @@ LANGUAGE plpgsql
 SET search_path = public, pg_temp AS $$
 DECLARE
     v_outcome TEXT := 'recorded';
+    v_heard_at TIMESTAMPTZ;
 BEGIN
+    SELECT MAX(updated_at) INTO v_heard_at
+    FROM app_store_transactions
+    WHERE user_id = p_user_id AND updated_at < NOW() - INTERVAL '1 hour';
+
     -- One statement, so two accounts presenting the same purchase at the same
     -- moment cannot both get it.
     INSERT INTO app_store_transactions AS t (
@@ -87,13 +120,7 @@ BEGIN
 
     RETURN jsonb_build_object(
         'outcome', v_outcome,
-        'active_addons', COALESCE((
-            SELECT jsonb_agg(product_id)
-            FROM app_store_transactions
-            WHERE user_id = p_user_id
-              AND product_id LIKE '%.addon.%'
-              AND (ends_at IS NULL OR ends_at > NOW())
-        ), '[]'::jsonb)
+        'active_addons', active_app_store_addons(p_user_id, v_heard_at)
     );
 END;
 $$;
@@ -104,5 +131,8 @@ REVOKE EXECUTE ON FUNCTION record_app_store_transaction(
 GRANT EXECUTE ON FUNCTION record_app_store_transaction(
     UUID, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ, TIMESTAMPTZ, TIMESTAMPTZ
 ) TO service_role;
+
+REVOKE EXECUTE ON FUNCTION active_app_store_addons(UUID, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION active_app_store_addons(UUID, TIMESTAMPTZ) TO service_role;
 
 COMMIT;

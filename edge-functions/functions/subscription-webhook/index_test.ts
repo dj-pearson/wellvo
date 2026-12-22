@@ -38,15 +38,24 @@ const signed = (payload: Record<string, unknown> = {}, by = chain) =>
 async function post(
   mode: string | undefined,
   body: unknown,
-  { record = recorded(), tier = "family", auth = asUser } = {},
+  {
+    record = recorded(),
+    addons = { status: 200, body: [] } as Reply,
+    tier = "family",
+    seats = { max_receivers: 3, max_viewers: 5 },
+    ownsFamily = true,
+    auth = asUser,
+  } = {},
 ) {
   const env: Record<string, string> = mode === undefined ? {} : { SUBSCRIPTION_VERIFICATION_MODE: mode };
   const { result, calls } = await withFakeDb(env, ({ method, target }) => {
     if (target === "rpc/record_app_store_transaction") return record;
+    if (target === "rpc/active_app_store_addons") return addons;
     if (method !== "GET") return { status: 204, body: null };
-    return target === "users"
-      ? { status: 200, body: { id: OWNER } }
-      : { status: 200, body: { id: "family", subscription_tier: tier } };
+    if (target === "users") return { status: 200, body: { id: OWNER } };
+    return ownsFamily
+      ? { status: 200, body: { id: "family", subscription_tier: tier, ...seats } }
+      : { status: 406, body: { code: "PGRST116", message: "no rows" } };
   }, async () => {
     const { handleSubscriptionWebhook } = await import("./index.ts");
     const res = await handleSubscriptionWebhook(
@@ -73,6 +82,40 @@ const asBefore = {
   max_receivers: 3,
   max_viewers: 5,
 };
+
+Deno.test("a request without a verified purchase keeps the paid extra seat", async () => {
+  // Lowering max_receivers deactivates the newest receiver (migration 00005).
+  const older = await post("log", request(), { addons: { status: 200, body: [ADDON] } });
+  assertEquals([older.updates[0].max_receivers, older.updates[0].max_viewers], [4, 5]);
+
+  const seats = { max_receivers: 4, max_viewers: 5 };
+  const down: Reply = { status: 500, body: { message: "down" } };
+  for (const body of [request(), request({ signed_transaction: await signed() })]) {
+    const unknown = await post("log", body, { record: down, addons: down, seats });
+    assertEquals([unknown.status, unknown.updates[0].max_receivers], [200, 4]);
+    // An upgrade still gets its seats.
+    const smaller = { max_receivers: 1, max_viewers: 3 };
+    const upgraded = await post("log", body, { record: down, addons: down, seats: smaller });
+    assertEquals([upgraded.updates[0].max_receivers, upgraded.updates[0].max_viewers], [3, 5]);
+  }
+  // A real downgrade still lowers the limits when the add-ons are known.
+  const downgraded = await post("log", request(), { tier: "family_plus", seats: { max_receivers: 6, max_viewers: 10 } });
+  assertEquals(downgraded.updates, [asBefore]);
+});
+
+Deno.test("a purchase is not tied to a user who owns no family", async () => {
+  for (const product of [FAMILY, ADDON]) {
+    const body = request({
+      product_id: product,
+      app_account_token: "",
+      signed_transaction: await signed({ productId: product, appAccountToken: undefined }),
+    });
+    for (const mode of ["log", "enforce"]) {
+      const result = await post(mode, body, { ownsFamily: false });
+      assertEquals([result.status, result.recordedAs, result.updates], [404, [], []]);
+    }
+  }
+});
 
 const invalid: Record<string, () => Promise<unknown>> = {
   "no signed transaction": () => Promise.resolve(undefined),
@@ -183,7 +226,7 @@ Deno.test("a purchase that expired or was refunded grants nothing under enforce"
 Deno.test("before migration 00058, log mode serves the purchase and enforce asks for a retry", async () => {
   const expires = daysFromNow(29);
   const body = request({ signed_transaction: await signed({ expiresDate: expires.getTime() }) });
-  const logged = await post("log", body, { record: noSuchFunction });
+  const logged = await post("log", body, { record: noSuchFunction, addons: noSuchFunction });
   assertEquals(logged.updates, [{ ...asBefore, subscription_expires_at: expires.toISOString() }]);
   const enforced = await post("enforce", body, { record: noSuchFunction });
   assertEquals([enforced.status, enforced.updates], [503, []]);
