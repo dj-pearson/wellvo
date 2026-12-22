@@ -9,7 +9,8 @@
 
 export interface AlertRecipient {
   userId: string;
-  role: "owner" | "viewer";
+  /** "receiver" is the person who missed the check-in: escalation step 1. */
+  role: "receiver" | "owner" | "viewer";
 }
 
 export interface PushToken {
@@ -26,7 +27,7 @@ export interface SendResult {
 export interface AlertLogRow {
   user_id: string;
   checkin_request_id: string | null;
-  type: "owner_alert" | "viewer_alert";
+  type: "escalation" | "owner_alert" | "viewer_alert";
   status: "sent" | "failed";
   error_message: string | null;
 }
@@ -58,7 +59,15 @@ export interface FanOutResult {
    * being nothing to try (no push token, no phone number).
    */
   retryable: boolean;
+  /** Same, counting only the people no channel reached. */
+  unreachedRetryable: boolean;
 }
+
+export const LOG_TYPE: Record<AlertRecipient["role"], AlertLogRow["type"]> = {
+  receiver: "escalation",
+  owner: "owner_alert",
+  viewer: "viewer_alert",
+};
 
 /** Why a channel did not work. */
 export interface ChannelFailure {
@@ -113,6 +122,49 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 
+/**
+ * Push to every device one person has. `failure` is null when any of them
+ * accepted it. Never throws.
+ */
+export async function pushToDevices(
+  tokens: PushToken[],
+  send: (token: PushToken) => Promise<SendResult>,
+  deactivate: (token: PushToken) => Promise<void>,
+  ms: number = SEND_TIMEOUT_MS,
+): Promise<{ sent: number; failed: number; failure: ChannelFailure | null }> {
+  if (tokens.length === 0) {
+    return { sent: 0, failed: 0, failure: { reason: "no active push tokens", retryable: false } };
+  }
+
+  // Per token: apns.ts throws on a network or signing error, and one bad device
+  // must not abandon the others.
+  const results = await Promise.all(tokens.map(async (t): Promise<SendResult> => {
+    try {
+      return await withTimeout(send(t), ms);
+    } catch (error) {
+      return { success: false, reason: errorText(error) };
+    }
+  }));
+
+  for (let i = 0; i < results.length; i++) {
+    if (!results[i].success && isDeadToken(results[i])) {
+      await deactivate(tokens[i]).catch(() => {});
+    }
+  }
+  const sent = results.filter((x) => x.success).length;
+  const failed = results.length - sent;
+  if (sent > 0) return { sent, failed, failure: null };
+  const reasons = [...new Set(results.map((x) => x.reason || "unknown error"))];
+  return {
+    sent,
+    failed,
+    failure: {
+      reason: `push failed on ${failed} device(s): ${reasons.join(", ")}`,
+      retryable: !results.every(isDeadToken),
+    },
+  };
+}
+
 /** Each channel returns null when it worked, else why it did not. */
 async function tryPush(r: AlertRecipient, deps: AlertDeps, ms: number): Promise<ChannelFailure | null> {
   let tokens: PushToken[];
@@ -121,29 +173,13 @@ async function tryPush(r: AlertRecipient, deps: AlertDeps, ms: number): Promise<
   } catch (error) {
     return { reason: `push token lookup failed: ${errorText(error)}`, retryable: true };
   }
-  if (tokens.length === 0) return { reason: "no active push tokens", retryable: false };
-
-  // Per token: apns.ts throws on a network or signing error, and one bad device
-  // must not abandon the others.
-  const results = await Promise.all(tokens.map(async (t): Promise<SendResult> => {
-    try {
-      return await withTimeout(deps.sendPush(t, r), ms);
-    } catch (error) {
-      return { success: false, reason: errorText(error) };
-    }
-  }));
-
-  for (let i = 0; i < results.length; i++) {
-    if (!results[i].success && isDeadToken(results[i])) {
-      await deps.deactivateToken(tokens[i], r.userId).catch(() => {});
-    }
-  }
-  if (results.some((x) => x.success)) return null;
-  const reasons = [...new Set(results.map((x) => x.reason || "unknown error"))];
-  return {
-    reason: `push failed on ${results.length} device(s): ${reasons.join(", ")}`,
-    retryable: !results.every(isDeadToken),
-  };
+  const { failure } = await pushToDevices(
+    tokens,
+    (t) => deps.sendPush(t, r),
+    (t) => deps.deactivateToken(t, r.userId),
+    ms,
+  );
+  return failure;
 }
 
 async function trySMS(r: AlertRecipient, deps: AlertDeps, ms: number): Promise<ChannelFailure | null> {
@@ -173,7 +209,7 @@ export function buildAlertLogRow(
   return {
     user_id: recipient.userId,
     checkin_request_id: checkinRequestId,
-    type: recipient.role === "owner" ? "owner_alert" : "viewer_alert",
+    type: LOG_TYPE[recipient.role],
     status: delivered ? "sent" : "failed",
     error_message: failures.length > 0
       ? failures.join("; ").slice(0, MAX_ERROR_LENGTH)
@@ -189,15 +225,24 @@ export async function fanOutAlert(
 ): Promise<FanOutResult> {
   const ms = options.timeoutMs ?? SEND_TIMEOUT_MS;
   let retryable = false;
+  let unreachedRetryable = false;
   const rows = await Promise.all(recipients.map(async (r) => {
     const channels = await Promise.all([
       tryPush(r, deps, ms),
       ...(options.sms ? [trySMS(r, deps, ms)] : []),
     ]);
-    if (channels.some((c) => c?.retryable)) retryable = true;
     const row = buildAlertLogRow(r, channels, options.checkinRequestId ?? null);
+    if (channels.some((c) => c?.retryable)) {
+      retryable = true;
+      if (row.status === "failed") unreachedRetryable = true;
+    }
     await deps.writeLog(row).catch(() => {});
     return row;
   }));
-  return { rows, reached: rows.filter((r) => r.status === "sent").length, retryable };
+  return {
+    rows,
+    reached: rows.filter((r) => r.status === "sent").length,
+    retryable,
+    unreachedRetryable,
+  };
 }
