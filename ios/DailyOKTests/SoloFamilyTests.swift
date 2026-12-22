@@ -176,12 +176,20 @@ final class SoloFamilyTests: XCTestCase {
         )
     }
 
+    func testEachReasonOpensTheScreenThatFixesIt() {
+        XCTAssertEqual(SoloSheet.fixes(for: [.notRunning]), [.settings], "The plan is renewed there")
+        XCTAssertEqual(
+            SoloSheet.fixes(for: [.noFriends(invited: false), .alertsOff, .paused]), [.friends, .schedule]
+        )
+    }
+
     // MARK: - Home
 
     /// Shared with the fake server's closures.
     private final class HomeScript {
         var isOffline = false
         var saved: [[String: String]] = []
+        var cancelledReminders = 0
     }
 
     private func home(
@@ -200,7 +208,7 @@ final class SoloFamilyTests: XCTestCase {
                 guard let leaveAnswer else { throw URLError(.notConnectedToInternet) }
                 return leaveAnswer
             },
-            cancelReminder: {}
+            cancelReminder: { script.cancelledReminders += 1 }
         ))
     }
 
@@ -218,9 +226,21 @@ final class SoloFamilyTests: XCTestCase {
     }
 
     func testLoadNoticesThatAnotherPhoneStoppedIt() async throws {
-        let viewModel = home(SoloHomeSnapshot(family: family(), status: status(.family), viewers: nil, settings: nil))
+        let script = HomeScript()
+        let stopped = SoloHomeSnapshot(family: family(), status: status(.family), viewers: nil, settings: nil)
+        let viewModel = home(stopped, script: script)
         await viewModel.load()
         XCTAssertTrue(viewModel.hasLeft)
+        XCTAssertEqual(script.cancelledReminders, 1, "This phone must not remind them either")
+
+        let runningScript = HomeScript()
+        let running = home(
+            SoloHomeSnapshot(family: family(), status: status(), viewers: nil, settings: try settings()),
+            script: runningScript
+        )
+        await running.load()
+        XCTAssertFalse(running.hasLeft)
+        XCTAssertEqual(runningScript.cancelledReminders, 0)
     }
 
     func testLeavingCountsOnlyOnceTheServerHasDoneIt() async throws {

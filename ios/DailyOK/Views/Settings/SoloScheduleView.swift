@@ -22,7 +22,7 @@ struct SoloScheduleView: View {
                     Toggle("Pause my check-ins", isOn: $paused)
                 } footer: {
                     if paused {
-                        Text("While paused, you get no reminders and nobody will be alerted.")
+                        Text("While paused, you get no reminders and nobody will be alerted. If a check-in is already waiting for you, it still counts.")
                     }
                 }
                 Section {

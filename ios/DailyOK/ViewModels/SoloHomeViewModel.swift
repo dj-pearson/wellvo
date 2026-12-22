@@ -45,6 +45,21 @@ enum SoloSheet: String, Identifiable {
     case schedule
     case settings
     var id: String { rawValue }
+
+    /// Where each reason is fixed, once each. The plan is in the account settings.
+    static func fixes(for reasons: [SoloAlertState.Reason]) -> [SoloSheet] {
+        var result: [SoloSheet] = []
+        for reason in reasons {
+            let sheet: SoloSheet
+            switch reason {
+            case .noFriends: sheet = .friends
+            case .alertsOff, .paused: sheet = .schedule
+            case .notRunning: sheet = .settings
+            }
+            if !result.contains(sheet) { result.append(sheet) }
+        }
+        return result
+    }
 }
 
 @MainActor
@@ -87,7 +102,11 @@ final class SoloHomeViewModel: ObservableObject {
             let loaded = try await dependencies.load()
             snapshot = loaded
             loadFailed = false
-            if loaded.status.mode != .solo { hasLeft = true }
+            if loaded.status.mode != .solo {
+                // Stopped on another phone: this one's own reminder is still set.
+                await dependencies.cancelReminder()
+                hasLeft = true
+            }
         } catch {
             loadFailed = true
         }

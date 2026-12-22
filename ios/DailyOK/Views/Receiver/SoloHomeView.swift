@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 /// Home for someone who checks in for themselves: the receiver's check-in screen
 /// with their schedule and friends on it.
@@ -10,6 +11,14 @@ struct SoloHomeView: View {
     var body: some View {
         ReceiverHomeView(solo: viewModel)
             .task { await viewModel.load() }
+            .task {
+                // Never asked: setup was left before its last step, or this is a new
+                // phone. Without notifications no reminder arrives, and the friends
+                // are alerted for nothing. The banner covers only a refusal.
+                if await PushNotificationService.shared.checkPermissionStatus() == .notDetermined {
+                    _ = try? await PushNotificationService.shared.requestPermission()
+                }
+            }
             .onChange(of: scenePhase) { _, phase in
                 // A friend may have accepted, or the plan ended, in the meantime.
                 if phase == .active { Task { await viewModel.load() } }
@@ -42,11 +51,11 @@ struct SoloAlertBanner: View {
                 }
                 .accessibilityElement(children: .combine)
 
-                ForEach(sheets(for: reasons)) { sheet in
+                ForEach(SoloSheet.fixes(for: reasons)) { sheet in
                     Button {
                         viewModel.sheet = sheet
                     } label: {
-                        Text(sheet == .friends ? "Manage friends" : "Check-in settings")
+                        Text(label(for: sheet))
                             .fontWeight(.semibold)
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
@@ -63,18 +72,12 @@ struct SoloAlertBanner: View {
         }
     }
 
-    /// Where each reason is fixed, once each.
-    private func sheets(for reasons: [SoloAlertState.Reason]) -> [SoloSheet] {
-        var result: [SoloSheet] = []
-        for reason in reasons {
-            let sheet: SoloSheet
-            switch reason {
-            case .noFriends: sheet = .friends
-            case .alertsOff, .paused, .notRunning: sheet = .schedule
-            }
-            if !result.contains(sheet) { result.append(sheet) }
+    private func label(for sheet: SoloSheet) -> LocalizedStringKey {
+        switch sheet {
+        case .friends: return "Manage friends"
+        case .schedule: return "Check-in settings"
+        case .settings: return "Account and settings"
         }
-        return result
     }
 }
 
@@ -136,6 +139,8 @@ struct SoloHomeCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard(style: .thin, radius: DailyOKGlass.radiusMedium, elevation: DailyOKElevation.level2)
         .sheet(item: $viewModel.sheet, onDismiss: {
+            // Loading the check-in screen would set the reminder that leaving cancelled.
+            guard !viewModel.hasLeft else { return }
             Task { await viewModel.load() }
             onChanged()
         }) { sheet in

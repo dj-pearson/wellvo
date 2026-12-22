@@ -196,6 +196,7 @@ struct ContentView: View {
         // The server says: no family. A cached role from a removed membership
         // must not keep them in an app they no longer belong to.
         appState.currentUserRole = nil
+        appState.familyMode = .family
 
         // No membership — check for a phone-number invite match (new user),
         // unless an invite link is already being handled.
