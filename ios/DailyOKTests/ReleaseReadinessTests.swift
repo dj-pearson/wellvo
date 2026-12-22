@@ -12,6 +12,29 @@ final class ReleaseReadinessTests: XCTestCase {
         return d
     }
 
+    // MARK: - TOP-018: one version and build number
+
+    /// App Store Connect refuses an app whose widgets, extension or watch app carry
+    /// another version than the app.
+    func testEverythingInsideTheAppHasTheAppsVersionAndBuild() throws {
+        let app = Bundle.main.bundleURL
+        let folders = ["PlugIns", "Watch"].map { app.appendingPathComponent($0) }
+        var embedded: [URL] = []
+        for folder in folders {
+            let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            embedded += found.filter { ["appex", "app"].contains($0.pathExtension) }
+        }
+        XCTAssertFalse(embedded.isEmpty, "The app should hold its widgets and notification extension")
+
+        for key in ["CFBundleShortVersionString", "CFBundleVersion"] {
+            let expected = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: key) as? String)
+            for url in embedded {
+                let bundle = try XCTUnwrap(Bundle(url: url))
+                XCTAssertEqual(bundle.object(forInfoDictionaryKey: key) as? String, expected, "\(url.lastPathComponent) \(key)")
+            }
+        }
+    }
+
     // MARK: - US-IOS078: numeric request fields serialize as JSON numbers
 
     func testJSONValueSerializesNumbersUnquoted() throws {

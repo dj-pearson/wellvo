@@ -1,16 +1,14 @@
 import XCTest
 @testable import DailyOK
 
-/// Tests for ReviewPromptService eligibility + throttling logic.
-///
-/// Note: like the other files in DailyOKTests/, these run only once a unit-test
-/// target is wired into the Xcode project. The service is built to be fully
-/// testable via injected UserDefaults / clock / version so no UI is involved.
+/// When the App Store rating prompt may appear, and when it must not.
 @MainActor
 final class ReviewPromptServiceTests: XCTestCase {
 
     private var defaults: UserDefaults!
     private var suiteName: String!
+    private let day: TimeInterval = 86_400
+    private let start = Date(timeIntervalSince1970: 1_700_000_000)
 
     override func setUp() {
         super.setUp()
@@ -25,81 +23,176 @@ final class ReviewPromptServiceTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeService(
-        now: @escaping () -> Date = Date.init,
-        version: String = "1.0.0",
-        checkInThreshold: Int = 5,
-        ownerStreakThreshold: Int = 7,
-        minDaysBetweenPrompts: Int = 120
-    ) -> ReviewPromptService {
-        ReviewPromptService(
-            defaults: defaults,
-            appVersion: version,
-            now: now,
-            checkInThreshold: checkInThreshold,
-            ownerStreakThreshold: ownerStreakThreshold,
-            minDaysBetweenPrompts: minDaysBetweenPrompts
-        )
+    private func makeService(daysLater: Double = 0, version: String = "1.0.0") -> ReviewPromptService {
+        let now = start.addingTimeInterval(daysLater * day)
+        return ReviewPromptService(defaults: defaults, appVersion: version, now: { now })
     }
 
-    // MARK: - Check-in threshold
+    private let streak = ReviewWeek(streakDays: 7, scheduledDays: 7, checkedInDays: 7)
+    /// Weekdays only: no seven-day streak, and nothing missed.
+    private let cleanWeek = ReviewWeek(streakDays: 1, scheduledDays: 5, checkedInDays: 5)
+    private let quietWeek = ReviewWeek(streakDays: 2, scheduledDays: 7, checkedInDays: 4)
 
-    func testNotEligibleBeforeCheckInThreshold() {
-        let service = makeService(checkInThreshold: 5)
-        for _ in 0..<4 {
-            XCTAssertFalse(service.registerSuccessfulCheckIn(), "Should not prompt before the 5th check-in")
+    // MARK: - Good moments
+
+    func testAsksAfterAStreak() {
+        XCTAssertTrue(makeService().isGoodMoment(for: .owner, weeks: [streak]))
+        XCTAssertTrue(makeService().isGoodMoment(for: .owner, weeks: [quietWeek, streak]))
+        let onItsOwn = ReviewWeek(streakDays: 7, scheduledDays: 1, checkedInDays: 1)
+        XCTAssertTrue(makeService().isGoodMoment(for: .owner, weeks: [onItsOwn]), "Too few days for a clean week")
+        let six = ReviewWeek(streakDays: 6, scheduledDays: 7, checkedInDays: 6)
+        XCTAssertFalse(makeService().isGoodMoment(for: .owner, weeks: [six]))
+    }
+
+    func testAsksAfterAWeekWithoutAMiss() {
+        XCTAssertTrue(makeService().isGoodMoment(for: .owner, weeks: [cleanWeek]))
+        let oneShort = ReviewWeek(streakDays: 1, scheduledDays: 5, checkedInDays: 4)
+        XCTAssertFalse(makeService().isGoodMoment(for: .owner, weeks: [oneShort]))
+    }
+
+    func testNeedsMoreThanAFirstCheckIn() {
+        XCTAssertFalse(makeService().isGoodMoment(for: .owner, weeks: []))
+        XCTAssertFalse(makeService().isGoodMoment(for: .owner, weeks: [ReviewWeek()]), "Paused: nothing expected, nothing done")
+        let sundaysOnly = ReviewWeek(streakDays: 1, scheduledDays: 1, checkedInDays: 1)
+        XCTAssertFalse(makeService().isGoodMoment(for: .owner, weeks: [sundaysOnly]))
+    }
+
+    // MARK: - Bad moments
+
+    func testNeverAfterAMissedCheckIn() {
+        var missed = streak
+        missed.missed = true
+        XCTAssertFalse(makeService().isGoodMoment(for: .owner, weeks: [missed]))
+        XCTAssertFalse(makeService().isGoodMoment(for: .forMyself, weeks: [missed]))
+
+        var other = quietWeek
+        other.missed = true
+        XCTAssertFalse(makeService().isGoodMoment(for: .owner, weeks: [streak, other]), "One person's streak doesn't outweigh another's miss")
+    }
+
+    func testAMissEarlierInTheWeekIsFoundInTheRequests() {
+        func request(_ status: String, step: Int? = 0) -> ReviewEvidence.Request {
+            ReviewEvidence.Request(status: status, escalation_step: step)
+        }
+        XCTAssertTrue(ReviewEvidence.hasMiss([request("checked_in"), request("missed", step: 3)]))
+        XCTAssertTrue(ReviewEvidence.hasMiss([request("expired")]), "Nobody answered it")
+        XCTAssertTrue(ReviewEvidence.hasMiss([request("checked_in", step: 2)]), "Answered only after someone was alerted")
+        XCTAssertFalse(ReviewEvidence.hasMiss([request("checked_in"), request("checked_in", step: 1), request("checked_in", step: nil)]))
+        XCTAssertFalse(ReviewEvidence.hasMiss([]))
+    }
+
+    func testNeverAfterARequestForHelp() {
+        var help = streak
+        help.askedForHelp = true
+        XCTAssertFalse(makeService().isGoodMoment(for: .owner, weeks: [help]))
+        XCTAssertFalse(makeService().isGoodMoment(for: .forMyself, weeks: [help]))
+        XCTAssertFalse(makeService().isGoodMoment(for: .owner, weeks: [streak, help]))
+    }
+
+    func testEveryKindOfRequestForHelpCountsForAWeek() {
+        func checkIn(
+            daysAgo: Double, source: CheckInSource = .app, response: CheckInResponseType? = .ok, kid: String? = nil
+        ) -> CheckIn {
+            CheckIn(
+                id: UUID(), receiverId: UUID(), familyId: UUID(), checkedInAt: start.addingTimeInterval(-daysAgo * day),
+                source: source, responseType: response, kidResponseType: kid
+            )
+        }
+        for help in [
+            checkIn(daysAgo: 6, response: .needHelp),
+            checkIn(daysAgo: 6, response: .callMe),
+            checkIn(daysAgo: 6, source: .needHelp, response: nil),
+            checkIn(daysAgo: 6, source: .callMe, response: nil),
+            checkIn(daysAgo: 6, kid: "sos"),
+        ] {
+            XCTAssertTrue(ReviewWeek.askedForHelp(in: [checkIn(daysAgo: 0), help], now: start))
+        }
+        XCTAssertFalse(ReviewWeek.askedForHelp(in: [checkIn(daysAgo: 0), checkIn(daysAgo: 1, kid: "can_stay_longer")], now: start))
+        XCTAssertFalse(ReviewWeek.askedForHelp(in: [checkIn(daysAgo: 8, response: .needHelp)], now: start))
+    }
+
+    /// The server never saw one that didn't get through, so the phone remembers it.
+    func testAHelpRequestFromThisPhoneKeepsItQuietForAWeek() {
+        makeService().recordTrouble(.helpRequest)
+        XCTAssertFalse(makeService(daysLater: 6.9).isGoodMoment(for: .forMyself, weeks: [streak]))
+        XCTAssertTrue(makeService(daysLater: 7.1).isGoodMoment(for: .forMyself, weeks: [streak]))
+    }
+
+    func testNeverRightAfterAnError() {
+        makeService().recordTrouble(.error)
+        XCTAssertFalse(makeService().isGoodMoment(for: .owner, weeks: [streak]))
+        XCTAssertFalse(makeService(daysLater: 0.9).isGoodMoment(for: .owner, weeks: [streak]))
+        XCTAssertTrue(makeService(daysLater: 1.1).isGoodMoment(for: .owner, weeks: [streak]))
+    }
+
+    func testAnErrorDoesNotShortenTheQuietAfterAHelpRequest() {
+        makeService().recordTrouble(.helpRequest)
+        makeService(daysLater: 1).recordTrouble(.error)
+        XCTAssertFalse(makeService(daysLater: 5).isGoodMoment(for: .owner, weeks: [streak]))
+    }
+
+    // MARK: - Mid-check-in
+
+    func testNeverAReceiver() {
+        for week in [streak, cleanWeek] {
+            XCTAssertFalse(makeService().isGoodMoment(for: .receiver, weeks: [week]))
+            XCTAssertTrue(makeService().isGoodMoment(for: .forMyself, weeks: [week]), "Same week, but they own the family")
         }
     }
 
-    func testEligibleAtCheckInThreshold() {
-        let service = makeService(checkInThreshold: 5)
-        for _ in 0..<4 { _ = service.registerSuccessfulCheckIn() }
-        XCTAssertTrue(service.registerSuccessfulCheckIn(), "The 5th check-in should make the user eligible")
+    func testNeverWhileACheckInIsUnfinished() {
+        var unfinished = streak
+        unfinished.checkInUnfinished = true
+        XCTAssertFalse(makeService().isGoodMoment(for: .forMyself, weeks: [unfinished]))
+        XCTAssertFalse(makeService().isGoodMoment(for: .owner, weeks: [streak, unfinished]))
     }
 
-    // MARK: - Owner streak
+    func testACheckInIsFinishedOnlyOnceItIsMadeAndCannotBeUndone() {
+        let viewModel = ReceiverViewModel()
+        XCTAssertFalse(viewModel.isCheckInFinished, "Not checked in yet")
+        viewModel.hasCheckedInToday = true
+        XCTAssertTrue(viewModel.isCheckInFinished)
 
-    func testOwnerStreakBelowThreshold() {
-        let service = makeService(ownerStreakThreshold: 7)
-        XCTAssertFalse(service.shouldPromptForOwnerStreak(maxStreak: 6))
+        viewModel.isCheckingIn = true
+        XCTAssertFalse(viewModel.isCheckInFinished)
+        viewModel.isCheckingIn = false
+        viewModel.undoableUntil = Date().addingTimeInterval(60)
+        XCTAssertFalse(viewModel.isCheckInFinished, "They have just tapped")
+        viewModel.undoableUntil = nil
+        viewModel.hasPendingRequest = true
+        XCTAssertFalse(viewModel.isCheckInFinished, "The next window has asked")
+        viewModel.hasPendingRequest = false
+        XCTAssertTrue(viewModel.isCheckInFinished)
     }
 
-    func testOwnerStreakAtThreshold() {
-        let service = makeService(ownerStreakThreshold: 7)
-        XCTAssertTrue(service.shouldPromptForOwnerStreak(maxStreak: 7))
+    /// Nothing loaded is not a good week.
+    func testAScreenThatCouldNotLoadIsNotAGoodMoment() async {
+        let receiver = ReceiverViewModel()
+        receiver.hasCheckedInToday = true
+        XCTAssertFalse(receiver.isGoodReviewMoment(for: .forMyself))
+        let confirmed = await DashboardViewModel().confirmReviewMoment()
+        XCTAssertFalse(confirmed)
     }
 
     // MARK: - Throttling
 
     func testNotEligibleTwiceOnSameVersion() {
         let service = makeService(version: "1.2.0")
-        XCTAssertTrue(service.shouldPromptForOwnerStreak(maxStreak: 10))
+        XCTAssertTrue(service.isGoodMoment(for: .owner, weeks: [streak]))
         service.markPrompted()
-        XCTAssertFalse(service.shouldPromptForOwnerStreak(maxStreak: 10),
-                       "Should not ask twice on the same app version")
+        XCTAssertFalse(service.isGoodMoment(for: .owner, weeks: [streak]), "Should not ask twice on the same app version")
+        XCTAssertFalse(makeService(daysLater: 200, version: "1.2.0").isGoodMoment(for: .owner, weeks: [streak]))
     }
 
     func testEligibleAgainOnNewVersionAfterWindow() {
-        let promptDay = Date(timeIntervalSince1970: 1_700_000_000)
-        let v1 = makeService(now: { promptDay }, version: "1.2.0", minDaysBetweenPrompts: 120)
-        XCTAssertTrue(v1.shouldPromptForOwnerStreak(maxStreak: 10))
-        v1.markPrompted()
-
-        // 200 days later, on a new app version → eligible again.
-        let later = promptDay.addingTimeInterval(200 * 86_400)
-        let v2 = makeService(now: { later }, version: "1.3.0", minDaysBetweenPrompts: 120)
-        XCTAssertTrue(v2.shouldPromptForOwnerStreak(maxStreak: 10))
+        makeService(version: "1.2.0").markPrompted()
+        XCTAssertTrue(makeService(daysLater: 200, version: "1.3.0").isGoodMoment(for: .owner, weeks: [streak]))
     }
 
     func testNotEligibleWithinThrottleWindowEvenOnNewVersion() {
-        let promptDay = Date(timeIntervalSince1970: 1_700_000_000)
-        let v1 = makeService(now: { promptDay }, version: "1.2.0", minDaysBetweenPrompts: 120)
-        XCTAssertTrue(v1.shouldPromptForOwnerStreak(maxStreak: 10))
-        v1.markPrompted()
-
-        // Only 30 days later: even a new version must respect the day window.
-        let soon = promptDay.addingTimeInterval(30 * 86_400)
-        let v2 = makeService(now: { soon }, version: "1.3.0", minDaysBetweenPrompts: 120)
-        XCTAssertFalse(v2.shouldPromptForOwnerStreak(maxStreak: 10))
+        makeService(version: "1.2.0").markPrompted()
+        XCTAssertFalse(makeService(daysLater: 30, version: "1.3.0").isGoodMoment(for: .owner, weeks: [streak]))
+        XCTAssertFalse(makeService(daysLater: 121, version: "1.3.0").isGoodMoment(for: .owner, weeks: [streak]))
+        XCTAssertTrue(makeService(daysLater: 122, version: "1.3.0").isGoodMoment(for: .owner, weeks: [streak]))
     }
 }

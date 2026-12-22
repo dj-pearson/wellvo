@@ -93,13 +93,17 @@ final class DashboardViewModel: ObservableObject {
     @Published var weeklySummary: WeeklySummary?
     @Published var alerts: [DailyOKAlert] = []
     @Published var isLoading = false
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { if errorMessage != nil { ReviewPromptService.shared.recordTrouble(.error) } }
+    }
     /// Set when "check on them now" got to nobody.
-    @Published var unreachedPrompt: UnreachedPrompt?
-    /// Set true when a milestone (a receiver reaching a multi-day streak) makes
-    /// this a good moment to ask for an App Store rating. The view observes this
-    /// and presents the system prompt, then resets it.
+    @Published var unreachedPrompt: UnreachedPrompt? {
+        didSet { if unreachedPrompt != nil { ReviewPromptService.shared.recordTrouble(.error) } }
+    }
+    /// This looks like a good moment to ask for an App Store rating. The view
+    /// resets it, waits, and asks only if `confirmReviewMoment()` still agrees.
     @Published var shouldRequestReview = false
+    private var reviewWeeks: [ReviewWeek] = []
 
     private var realtimeChannel: RealtimeChannelV2?
     private var realtimeFamilyId: UUID?
@@ -167,6 +171,7 @@ final class DashboardViewModel: ObservableObject {
             // Average check-in time accumulated in each receiver's own timezone.
             var weekMinutesTotal = 0
             var weekMinutesCount = 0
+            var weeks: [ReviewWeek] = []
 
             for receiver in receivers {
                 let receiverTz = receiver.user?.timezone
@@ -239,6 +244,15 @@ final class DashboardViewModel: ObservableObject {
                 let resolved = Self.resolveStatus(todayCheckIn: todayCheckIn, activeRequest: activeRequest)
                 let status = resolved.status
 
+                weeks.append(ReviewWeek(
+                    streakDays: streak,
+                    scheduledDays: consistencyResult.scheduledDays,
+                    checkedInDays: consistencyResult.checkedInDays,
+                    missed: status == .missed,
+                    askedForHelp: ReviewWeek.askedForHelp(in: history),
+                    checkInUnfinished: resolved.dueSince != nil
+                ))
+
                 cards.append(ReceiverStatusCard(
                     id: receiver.userId,
                     memberId: receiver.id,
@@ -275,19 +289,29 @@ final class DashboardViewModel: ObservableObject {
                 totalCheckedInDays: totalCheckedInDays,
                 avgCheckInMinutes: weekMinutesCount > 0 ? weekMinutesTotal / weekMinutesCount : nil
             )
-            // A receiver hitting a strong streak is a high-satisfaction moment —
-            // flag it so the view can ask for a rating (gated + throttled in the
-            // service, so this only fires occasionally and never offline).
-            if ReviewPromptService.shared.shouldPromptForOwnerStreak(maxStreak: cards.map(\.streak).max() ?? 0) {
-                shouldRequestReview = true
-            }
             await loadAlerts(familyId: family.id)
+            reviewWeeks = weeks
+            if isGoodReviewMoment { shouldRequestReview = true }
             await subscribeToRealtime(familyId: family.id)
         } catch {
             errorMessage = error.localizedDescription
         }
 
         isLoading = false
+    }
+
+    // MARK: - App Store rating
+
+    private var isGoodReviewMoment: Bool {
+        errorMessage == nil && unreachedPrompt == nil && alerts.isEmpty
+            && ReviewPromptService.shared.isGoodMoment(for: .owner, weeks: reviewWeeks)
+    }
+
+    /// Looks once more, now at the whole week's requests. False when they can't be read.
+    func confirmReviewMoment() async -> Bool {
+        guard isGoodReviewMoment, let familyId = family?.id else { return false }
+        guard let missed = try? await ReviewEvidence.missedThisWeek(familyId: familyId), !missed else { return false }
+        return isGoodReviewMoment
     }
 
     /// Returns true when the request was sent, so the card can show an accurate

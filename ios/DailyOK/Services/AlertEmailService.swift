@@ -21,8 +21,22 @@ enum AlertEmailService {
         let updated_at: String
     }
 
-    /// nil when the server has no `email_preferences` table yet.
+    private struct ServerHealth: Decodable {
+        /// Missing on servers from before this field.
+        let alert_emails: Bool?
+    }
+
+    /// Whether the server has an email provider. Without one the switch would promise
+    /// emails that never come.
+    static func serverSendsEmails() async throws -> Bool {
+        let health: ServerHealth = try await EdgeFunctionsClient.invoke("health")
+        return health.alert_emails == true
+    }
+
+    /// nil when the server can't send alert emails, or has no `email_preferences`
+    /// table yet.
     static func load() async throws -> AlertEmailSettings? {
+        guard try await serverSendsEmails() else { return nil }
         let client = SupabaseService.shared.client
         let session = try await client.auth.session
         let rows: [Row]

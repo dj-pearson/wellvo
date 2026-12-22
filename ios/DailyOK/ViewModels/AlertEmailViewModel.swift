@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The server calls behind the alert email switch, as a seam for tests.
 struct AlertEmailDependencies {
-    /// nil when the server has no such setting yet.
+    /// nil when the server has no such setting, or can't send email.
     var load: @MainActor () async throws -> AlertEmailSettings?
     var save: @MainActor (_ isOn: Bool) async throws -> Void
 
@@ -19,7 +19,7 @@ final class AlertEmailViewModel: ObservableObject {
     enum Phase: Equatable {
         /// Not known yet. Nothing is shown, so a switch can't appear and vanish.
         case checking
-        /// The server has no such setting: no switch.
+        /// The server has no such setting, or can't send email: no switch.
         case unavailable
         /// The setting couldn't be read. Never shown as "off".
         case failed

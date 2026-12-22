@@ -102,6 +102,8 @@ All of the documents a consumer app of this type is expected to publish **exist 
 ### 5.3 Consent management — 🟡 partial
 - **Location:** OS permission on-device + server gate `receiver_settings.location_tracking_enabled` (default `false`). Coordinates coarsened to ~110 m before upload (good minimization). *But* the enable toggle is owner-controlled, not held by the data subject being located, and there is **no stored consent record/timestamp**.
 - **Analytics:** iOS uses TelemetryDeck (anonymous, hashed) — but there is **no in-app analytics opt-out** and no consent capture.
+  Correction, 2026-12-22: no iPhone build has sent analytics, because `TELEMETRY_APP_ID` isn't set anywhere in the project or its workflows. The rest applies once it is.
+- **Declared to Apple:** location rounded to 110 m counts as Precise Location in Apple's definition, and battery level was undeclared. Both are corrected in `PrivacyInfo.xcprivacy` for 1.0.9 (`docs/release/ios-1.0.9.md`). The website's privacy policy still has to mention the battery level.
 - **No consent-ledger / versioned ToS-&-Privacy acceptance** table anywhere in the schema.
 
 ### 5.4 Retention & minimization — ✅ mostly present

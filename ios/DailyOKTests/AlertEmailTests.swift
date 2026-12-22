@@ -115,6 +115,23 @@ final class AlertEmailTests: XCTestCase {
         XCTAssertFalse(AlertEmailService.isMissingTable(code: nil))
     }
 
+    /// No provider on the server means no switch; so does a server from before the field.
+    func testTheSwitchNeedsAServerThatSendsEmails() async throws {
+        defer { EdgeFunctionsClient.testTransport = nil }
+        for (answer, expected) in [
+            (#"{"status":"ok","commit":null,"alert_emails":true}"#, true),
+            (#"{"status":"ok","commit":null,"alert_emails":false}"#, false),
+            (#"{"status":"ok","commit":null}"#, false),
+        ] {
+            EdgeFunctionsClient.testTransport = { name, _ in
+                XCTAssertEqual(name, "health")
+                return Data(answer.utf8)
+            }
+            let sends = try await AlertEmailService.serverSendsEmails()
+            XCTAssertEqual(sends, expected, answer)
+        }
+    }
+
     func testASettingThatCannotBeReadIsNotShownAsOff() async {
         let server = FakeServer(AlertEmailSettings(isOn: true, address: "ann@example.com"))
         server.loadError = offline

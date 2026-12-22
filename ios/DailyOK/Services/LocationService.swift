@@ -135,10 +135,11 @@ class LocationService: NSObject, CLLocationManagerDelegate {
 
         // Coarsen to ~110 m before it leaves this method so EVERY foreground /
         // check-in consumer uploads only approximate position — matching the
-        // background path and the Coarse-only declaration in PrivacyInfo.xcprivacy
-        // (US-IOS086). kCLLocationAccuracyHundredMeters is only a request, so the
-        // coarsening is applied explicitly here and accuracy can't claim finer
-        // than what we actually upload.
+        // background path (US-IOS086). Three decimals still count as Precise Location
+        // in Apple's privacy answers, so PrivacyInfo.xcprivacy declares that.
+        // kCLLocationAccuracyHundredMeters is only a request, so the coarsening is
+        // applied explicitly here and accuracy can't claim finer than what we
+        // actually upload.
         return CheckInLocation(
             latitude: coarsen(loc.coordinate.latitude),
             longitude: coarsen(loc.coordinate.longitude),
