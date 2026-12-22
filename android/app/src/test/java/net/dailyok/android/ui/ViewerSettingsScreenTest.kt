@@ -9,6 +9,8 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import net.dailyok.android.ui.screens.viewer.ViewerSettingsScreen
+import net.dailyok.android.viewmodels.AlertEmailState
+import net.dailyok.android.viewmodels.AlertEmailViewModel
 import net.dailyok.android.viewmodels.AuthUiState
 import net.dailyok.android.viewmodels.AuthViewModel
 import net.dailyok.android.viewmodels.SettingsViewModel
@@ -39,9 +41,13 @@ class ViewerSettingsScreenTest {
         every { showSignOutConfirmation } returns MutableStateFlow(false)
     }
 
+    private val alertEmails = mockk<AlertEmailViewModel>(relaxed = true) {
+        every { state } returns MutableStateFlow<AlertEmailState>(AlertEmailState.Unavailable)
+    }
+
     @Test
     fun `a viewer can delete their account, after reading what it means`() {
-        compose.setContent { ViewerSettingsScreen(settings, "viewer", authViewModel = auth) }
+        compose.setContent { ViewerSettingsScreen(settings, "viewer", authViewModel = auth, alertEmails = alertEmails) }
 
         compose.onNodeWithText("Delete account").performScrollTo().performClick()
         compose.onNodeWithText("tell the person who set up the family that you have left Daily OK", substring = true)

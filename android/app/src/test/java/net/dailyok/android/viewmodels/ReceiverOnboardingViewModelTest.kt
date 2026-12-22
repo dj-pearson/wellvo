@@ -1,5 +1,6 @@
 package net.dailyok.android.viewmodels
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -85,7 +86,10 @@ class ReceiverOnboardingViewModelTest {
             val before = backend.callsTo("family_members").size
             matched.loadReceiverSettings()
             runBlocking {
-                withTimeout(10_000) { matched.uiState.first { !it.isLoading && backend.callsTo("family_members").size > before } }
+                // For a receiver the last state equals the first, so the flow may not emit again.
+                withTimeout(10_000) {
+                    while (matched.uiState.value.isLoading || backend.callsTo("family_members").size <= before) delay(10)
+                }
             }
             assertEquals(joinedAs, joinedAs == "viewer", matched.uiState.value.isViewer)
         }

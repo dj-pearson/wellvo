@@ -68,7 +68,8 @@ fun ViewerSettingsScreen(
     viewModel: SettingsViewModel,
     userId: String,
     modifier: Modifier = Modifier,
-    authViewModel: AuthViewModel = hiltViewModel(LocalContext.current as ComponentActivity)
+    authViewModel: AuthViewModel = hiltViewModel(LocalContext.current as ComponentActivity),
+    alertEmails: net.dailyok.android.viewmodels.AlertEmailViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
     val user by viewModel.user.collectAsState()
@@ -238,7 +239,7 @@ fun ViewerSettingsScreen(
                     }
                 }
 
-                net.dailyok.android.ui.components.AlertEmailCard()
+                net.dailyok.android.ui.components.AlertEmailCard(alertEmails)
                 net.dailyok.android.ui.screens.watchover.WatchOverSettings()
 
                 // About Section

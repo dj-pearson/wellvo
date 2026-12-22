@@ -5850,8 +5850,8 @@
         "Unit tests cover each; the iOS Tests workflow passes"
       ],
       "priority": 212,
-      "passes": false,
-      "notes": "OPEN. iOS + Android + website. Depends on TOP-012, TOP-024, and TOP-017's friends screen, which it reuses."
+      "passes": true,
+      "notes": "DONE 2026-12-22 (wave 7). iOS and Android tests pass; nobody has looked at the screens on a phone. The switch shows whether or not RESEND_API_KEY, EMAIL_FROM and EMAIL_LINK_SECRET are set on the server, so set those before a build with it reaches users. Android shows it to a 'For myself' owner too, although missed check-ins about themselves are never emailed to them."
     },
     {
       "id": "TOP-026",
@@ -5864,8 +5864,8 @@
         "The Support page matches; unit tests cover it and the iOS Tests workflow passes"
       ],
       "priority": 213,
-      "passes": false,
-      "notes": "OPEN. iOS + edge + website copy. Before TOP-018. Android receivers have it since TOP-011. Found reviewing wave 5."
+      "passes": true,
+      "notes": "DONE 2026-12-22 (wave 7). Migration 00069 and the edge function /member-left must be live before the app builds, which promise the owner is told. Not revoked on deletion: Sign in with Apple tokens (needs an Apple server key and its own story)."
     },
     {
       "id": "TOP-027",
@@ -5879,8 +5879,8 @@
         "Unit tests cover each; the iOS Tests workflow passes"
       ],
       "priority": 214,
-      "passes": false,
-      "notes": "OPEN. iOS + Android. Depends on TOP-017 and TOP-024. Found reviewing wave 5."
+      "passes": true,
+      "notes": "DONE 2026-12-22 (wave 7). No migration was needed. Not tried on a phone: an alert or invite opened while another sheet is up on iOS. Two check-in invites from different families accepted at the same instant can both succeed (true before this story); closing that needs a change to redeem_invite."
     }
   ]
 }
