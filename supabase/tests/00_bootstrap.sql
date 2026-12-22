@@ -39,19 +39,24 @@ CREATE FUNCTION auth.role() RETURNS TEXT LANGUAGE sql STABLE AS
 $$ SELECT COALESCE(NULLIF(current_setting('request.jwt.claim.role', TRUE), ''), current_user::text) $$;
 
 -- pg_cron: records jobs, never runs them. Tests call the functions directly.
+-- As in the real one, a job belongs to a role, its name is unique per role, and
+-- only superusers see the jobs of others.
 CREATE SCHEMA cron;
 CREATE TABLE cron.job (
-    jobid BIGSERIAL PRIMARY KEY, jobname TEXT UNIQUE, schedule TEXT, command TEXT,
-    active BOOLEAN DEFAULT TRUE
+    jobid BIGSERIAL PRIMARY KEY, jobname TEXT, schedule TEXT, command TEXT,
+    active BOOLEAN DEFAULT TRUE, username TEXT NOT NULL DEFAULT current_user,
+    UNIQUE (jobname, username)
 );
+ALTER TABLE cron.job ENABLE ROW LEVEL SECURITY;
+CREATE POLICY cron_job_policy ON cron.job USING (username = current_user);
 CREATE FUNCTION cron.schedule(p_name TEXT, p_schedule TEXT, p_command TEXT) RETURNS BIGINT
 LANGUAGE sql AS $$
     INSERT INTO cron.job (jobname, schedule, command) VALUES (p_name, p_schedule, p_command)
-    ON CONFLICT (jobname) DO UPDATE SET schedule = EXCLUDED.schedule, command = EXCLUDED.command
+    ON CONFLICT (jobname, username) DO UPDATE SET schedule = EXCLUDED.schedule, command = EXCLUDED.command
     RETURNING jobid $$;
 CREATE FUNCTION cron.unschedule(p_name TEXT) RETURNS BOOLEAN LANGUAGE plpgsql AS $$
 BEGIN
-    DELETE FROM cron.job WHERE jobname = p_name;
+    DELETE FROM cron.job WHERE jobname = p_name AND username = current_user;
     IF NOT FOUND THEN RAISE EXCEPTION 'could not find valid entry for job ''%''', p_name; END IF;
     RETURN TRUE;
 END $$;

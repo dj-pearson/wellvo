@@ -60,3 +60,7 @@ jobs:
       - name: Failure reporter
         if: '!cancelled()'
         run: node --test scripts/tests/report-ci-failure.test.cjs
+
+      - name: Dispatch health probe
+        if: '!cancelled()'
+        run: node --test scripts/tests/probe-dispatch-health.test.cjs

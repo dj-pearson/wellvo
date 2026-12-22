@@ -13,6 +13,7 @@ runbook is self-contained; this index just tracks what exists and its cadence.
 
 | Runbook | Trigger |
 | --- | --- |
+| [Check-ins are not going out](dispatch-stopped.md) | An issue titled `CI Failure: Dispatch Health`, or anyone reporting that prompts stopped |
 | [Database migrations and backups](supabase-migrations.md) | First run of the migration workflow (baseline and handover), a failed migration, or a restore |
 | [Edge functions image and deploy](edge-functions-image.md) | The deploy workflow failed at the vulnerability gate or the health check, or Deno needs an update |
 
