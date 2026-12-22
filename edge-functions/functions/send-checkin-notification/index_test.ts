@@ -168,8 +168,16 @@ Deno.test("a retry goes out for its own request and updates its own row", async 
 
 Deno.test("a retry is dropped once the request is answered or the prompt confirmed", async () => {
   const none = { status: 200, body: [] };
-  for (const table of ["checkin_requests", "notification_log"]) {
-    const result = await run({ retry: true, replies: (c) => c.table === table ? none : logRow(c) });
+  // The rows exist; only the filter that excludes them makes them disappear.
+  const excludedBy: [table: string, column: string, filter: string][] = [
+    ["checkin_requests", "status", "eq.pending"],
+    ["notification_log", "delivery_confirmed_at", "is.null"],
+  ];
+  for (const [table, column, filter] of excludedBy) {
+    const result = await run({
+      retry: true,
+      replies: (c) => c.table === table && c.query[column] === filter ? none : logRow(c),
+    });
     assertEquals(result, { status: 200, body: { success: true, skipped: "nothing_to_retry" } });
     assertEquals([pushes, writes], [[], []]);
   }

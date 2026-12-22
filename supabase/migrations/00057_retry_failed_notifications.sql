@@ -78,12 +78,14 @@ BEGIN
           -- The outbox may be about to send this prompt itself. A healthy sweep
           -- settles a row within a few minutes of it falling due; past that it
           -- has stopped, and must not hold retries back for good.
+          -- The sweep also waits for a snooze to end, so count from there.
           AND NOT EXISTS (
               SELECT 1 FROM dispatch_outbox o
               WHERE o.checkin_request_id = nl.checkin_request_id
                 AND o.path = '/send-checkin-notification'
                 AND o.status IN ('sent', 'retry')
-                AND COALESCE(o.next_attempt_at, o.last_sent_at) > NOW() - INTERVAL '5 minutes'
+                AND GREATEST(COALESCE(o.next_attempt_at, o.last_sent_at), cr.snoozed_until)
+                    > NOW() - INTERVAL '5 minutes'
           )
         FOR UPDATE OF nl SKIP LOCKED
     LOOP

@@ -169,6 +169,22 @@ BEGIN
     v_log := pg_temp.add_log('failed', v_req);
     PERFORM retry_undelivered_notifications();
     PERFORM pg_temp.expect('sweep stopped', v_log, 1);
+
+    -- The sweep holds a resend back during a snooze, so its due time can be long
+    -- past when the snooze ends. It is still the outbox's to send, once.
+    v_req := pg_temp.add_request();
+    PERFORM enqueue_dispatch('/send-checkin-notification', v_req, '{"type": "scheduled"}');
+    UPDATE dispatch_outbox SET status = 'retry', next_attempt_at = NOW() - INTERVAL '15 minutes' WHERE checkin_request_id = v_req;
+    v_log := pg_temp.add_log('failed', v_req, p_age => '20 minutes');
+    UPDATE checkin_requests SET snoozed_until = NOW() - INTERVAL '1 second' WHERE id = v_req;
+    PERFORM retry_undelivered_notifications();
+    PERFORM pg_temp.expect('outbox resend held back by a snooze', v_log, 0);
+    PERFORM sweep_dispatch_outbox();
+    ASSERT (SELECT attempts FROM dispatch_outbox WHERE checkin_request_id = v_req) = 2, 'outbox sent it';
+    UPDATE dispatch_outbox SET last_sent_at = NOW() - INTERVAL '5 minutes' WHERE checkin_request_id = v_req;
+    UPDATE checkin_requests SET snoozed_until = NOW() - INTERVAL '5 minutes' WHERE id = v_req;
+    PERFORM retry_undelivered_notifications();
+    PERFORM pg_temp.expect('sweep stopped after a snooze', v_log, 1);
 END $$;
 DELETE FROM dispatch_outbox;
 
