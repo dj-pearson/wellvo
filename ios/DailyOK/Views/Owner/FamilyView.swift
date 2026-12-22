@@ -190,6 +190,8 @@ struct FamilyView: View {
                 }
 
                 if isOwner {
+                    FamilyViewersLinkSection(familyId: family?.id)
+
                     Section {
                         Button {
                             // Gate on the family's receiver limit client-side and
@@ -321,7 +323,12 @@ struct FamilyView: View {
         // the one mutation in the file that did not.
         var failure: Error?
         do {
-            try await FamilyService.shared.removeMember(memberId: member.id)
+            if member.role == .viewer {
+                // Also closes an open invite that would let them straight back in.
+                try await FamilyService.shared.removeViewer(familyId: member.familyId, userId: member.userId)
+            } else {
+                try await FamilyService.shared.removeMember(memberId: member.id)
+            }
         } catch {
             failure = error
         }
@@ -332,7 +339,7 @@ struct FamilyView: View {
         // Reported AFTER the reload on purpose: loadData() clears errorMessage
         // on entry, so setting it before would wipe the message we just wrote.
         if let failure {
-            errorMessage = DailyOKError.network(failure).localizedDescription
+            errorMessage = edgeErrorMessage(failure, fallback: DailyOKError.network(failure).localizedDescription)
         }
     }
 

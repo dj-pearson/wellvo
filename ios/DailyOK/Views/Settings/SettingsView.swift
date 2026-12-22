@@ -19,6 +19,7 @@ struct SettingsView: View {
     @State private var isRestoring = false
     @State private var restoreOutcome: RestoreOutcome?
     @AppStorage(EscalationActivityManager.toggleKey) private var liveActivitiesEnabled = true
+    @StateObject private var alertEmails = AlertEmailViewModel()
 
     private var isOwner: Bool { appState.currentUserRole == .owner }
     /// They check in themselves, so the settings about watching someone don't apply.
@@ -38,6 +39,7 @@ struct SettingsView: View {
                 appleIDSection
                 subscriptionSection
                 notificationsSection
+                alertEmailSection
                 soloEntrySection
                 devicesSection
                 feedbackSection
@@ -107,6 +109,7 @@ struct SettingsView: View {
                 Text(message)
             }
         }
+        .loadsAlertEmails(alertEmails)
     }
 
     // One property per section: as a single expression the compiler gives up on it.
@@ -252,6 +255,12 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    /// Not for someone who checks in for themselves: their friends get the alerts.
+    @ViewBuilder
+    private var alertEmailSection: some View {
+        if !isSolo { AlertEmailSection(viewModel: alertEmails) }
     }
 
     private var devicesSection: some View {

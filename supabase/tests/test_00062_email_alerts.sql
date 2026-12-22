@@ -42,6 +42,20 @@ BEGIN
     RESET ROLE;
     ASSERT email_address_for(v_user, 'safety_alerts') = 'ann@example.test', 'opted in';
 
+    -- What the switch in the app sends, a first time and again. It names one category.
+    UPDATE email_preferences SET lifecycle = FALSE WHERE user_id = v_user;
+    PERFORM pg_temp.as_user(v_user);
+    INSERT INTO email_preferences (user_id, safety_alerts, updated_at) VALUES (v_user, FALSE, NOW())
+    ON CONFLICT (user_id) DO UPDATE SET user_id = EXCLUDED.user_id,
+        safety_alerts = EXCLUDED.safety_alerts, updated_at = EXCLUDED.updated_at;
+    ASSERT (SELECT NOT safety_alerts AND NOT lifecycle FROM email_preferences), 'off, the other one kept';
+    INSERT INTO email_preferences (user_id, safety_alerts, updated_at) VALUES (v_user, TRUE, NOW())
+    ON CONFLICT (user_id) DO UPDATE SET user_id = EXCLUDED.user_id,
+        safety_alerts = EXCLUDED.safety_alerts, updated_at = EXCLUDED.updated_at;
+    RESET ROLE;
+    ASSERT email_address_for(v_user, 'safety_alerts') = 'ann@example.test', 'on again';
+    UPDATE email_preferences SET lifecycle = TRUE WHERE user_id = v_user;
+
     -- The app can write anything here; it is not the address used.
     UPDATE users SET email = 'someone-else@example.test' WHERE id = v_user;
     ASSERT email_address_for(v_user, 'safety_alerts') = 'ann@example.test', 'the confirmed address is used';

@@ -38,11 +38,12 @@ struct ViewerTabView: View {
     }
 }
 
-/// Minimal settings for Viewers: account info, sign out and account deletion.
+/// Minimal settings for Viewers: account info, alert emails, sign out and account deletion.
 struct ViewerSettingsView: View {
     @EnvironmentObject var authViewModel: AuthViewModel
     @State private var showSignOutConfirmation = false
     @State private var showDeleteAccount = false
+    @StateObject private var alertEmails = AlertEmailViewModel()
 
     var body: some View {
         NavigationStack {
@@ -76,6 +77,8 @@ struct ViewerSettingsView: View {
                         }
                     }
                 }
+
+                AlertEmailSection(viewModel: alertEmails)
 
                 Section("About") {
                     HStack {
@@ -117,5 +120,6 @@ struct ViewerSettingsView: View {
                 Text("Are you sure you want to sign out?")
             }
         }
+        .loadsAlertEmails(alertEmails)
     }
 }

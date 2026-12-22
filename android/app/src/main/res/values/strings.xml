@@ -310,6 +310,16 @@
     <string name="setup_guide_tip_3">The app will automatically match them to your family — no codes or links to enter.</string>
     <string name="setup_guide_tip_4">You can adjust the check-in schedule anytime from the Family tab.</string>
 
+    <!-- Alert emails, in the owner's and the viewer's settings -->
+    <string name="alert_email_section">Email</string>
+    <string name="alert_email_switch">Alert emails</string>
+    <string name="alert_email_explanation">With this on, alerts about missed check-ins and requests for help also go to %1$s. Email can arrive late, so keep notifications on too.</string>
+    <string name="alert_email_no_address">Your account has no confirmed email address, so we can\'t send you alert emails.</string>
+    <string name="alert_email_still_on">That wasn\'t saved, so alert emails are still on. Check your connection and try again.</string>
+    <string name="alert_email_still_off">That wasn\'t saved, so alert emails are still off. Check your connection and try again.</string>
+    <string name="alert_email_load_failed">Your alert email setting couldn\'t be loaded.</string>
+    <string name="alert_email_try_again">Try again</string>
+
     <!-- Viewer Settings -->
     <string name="viewer_settings_title">Settings</string>
 

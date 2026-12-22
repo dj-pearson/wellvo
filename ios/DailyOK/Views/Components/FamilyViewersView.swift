@@ -266,3 +266,23 @@ struct FamilyViewersScreen: View {
         FamilyViewersView(viewModel: viewModel, audience: audience, notice: notice)
     }
 }
+
+/// The way from the Family tab to the viewers of a family where someone else checks in.
+struct FamilyViewersLinkSection: View {
+    /// nil until the family has loaded.
+    let familyId: UUID?
+
+    var body: some View {
+        if let familyId {
+            Section {
+                NavigationLink {
+                    FamilyViewersScreen(familyId: familyId, audience: .family)
+                } label: {
+                    Label("People who get alerts", systemImage: "bell.badge")
+                }
+            } footer: {
+                Text("Add or remove people who are told when a check-in is missed, and see invites they haven't accepted yet.")
+            }
+        }
+    }
+}

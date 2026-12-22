@@ -110,12 +110,23 @@ All of the documents a consumer app of this type is expected to publish **exist 
 - **Gap:** `care_notes` (free text) and `users.last_battery_level` / `last_seen_at` have **no purge** — they persist until account deletion.
 
 ### 5.5 Third-party processors — identified vs. disclosed
-In use: Supabase, Contabo/Coolify, Cloudflare, TelemetryDeck, APNs, FCM, Twilio, Apple/Google billing, **Sentry**, **Google Analytics**.
+In use: Supabase, Contabo/Coolify, Cloudflare, TelemetryDeck, APNs, FCM, Twilio, Apple/Google billing, **Sentry**, **Google Analytics**, and since December 2026 **Resend** (§5.7).
 - **Sentry** — now added to the Privacy Policy sub-processor list in this branch.
 - **Google Analytics** — still undisclosed and, more importantly, contradicts the policy outright (§6.1). Also note the `_headers` CSP allows GA endpoints but **omits the Sentry ingest host** (`*.ingest.us.sentry.io`), so browser error reporting is currently blocked by CSP — worth reconciling.
 
 ### 5.6 Security of processing — ✅ largely solid
 RLS enabled on all core + newer PII tables; `SECURITY DEFINER` functions re-check `auth.uid()`; strict CORS/JWT/webhook-secret auth + rate limiting on the edge server; iOS cert pinning; SMS "STOP"; token secrets redacted in export. Encryption-at-rest is deployment config (not in-repo) and could not be independently confirmed; care-note bodies and phone numbers are stored in plaintext columns.
+
+---
+
+### 5.7 Email provider: Resend (added 2026-12-22, TOP-012 and TOP-025)
+Resend delivers alert emails and setup reminders (`edge-functions/shared/email.ts`). Nothing is sent
+to it until the server has `RESEND_API_KEY`, `EMAIL_FROM` and `EMAIL_LINK_SECRET`.
+- **What it receives, per email:** the recipient's confirmed address from `auth.users`, the subject, the text, the unsubscribe link, and an idempotency key made of internal ids. An alert names the person it is about and says they missed a check-in or asked for help, with a one-time "I've got this" link. It has no location, mood or note. A setup reminder names the invited person and has their invite link and setup code.
+- **Choice:** alert emails are opt in (`email_preferences.safety_alerts`, a switch in the owner's and the viewer's settings). Setup reminders are opt out (`lifecycle`). Every email has an unsubscribe link for its own category.
+- **Kept by us:** one `email_events` row per email for 90 days, without the address or the text. Both tables are in `export_user_data()` and go with the account (`00062`).
+- **Disclosed:** Privacy Policy, under Sub-processors, How We Use Your Information and Data Retention.
+- **Not verified here:** Resend's own retention of messages and a signed data processing agreement with it.
 
 ---
 
