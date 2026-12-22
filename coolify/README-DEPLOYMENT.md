@@ -90,6 +90,32 @@ valid App Store transaction`, `enforce` refuses it. Switch to `enforce` only whe
 - `MIN_SUPPORTED_IOS_APP_VERSION` is a release that sends `signed_transaction`;
 - Google Play purchases are verified too (US-EDGE005). Until then `enforce` refuses every Android purchase.
 
+#### Email (optional)
+
+Alert emails go through [Resend](https://resend.com). Until the first three are all set, no email is
+sent and the server logs `Email is off` with the names of the missing ones. Push and SMS are not affected.
+
+| Variable | Value |
+|---|---|
+| `RESEND_API_KEY` | API key with sending access only, limited to the sending domain |
+| `EMAIL_FROM` | e.g. `Daily OK <alerts@mail.dailyok.net>`; the domain must be verified in Resend |
+| `EMAIL_LINK_SECRET` | 32 or more random characters (`openssl rand -hex 32`). Changing it breaks links in emails already sent, unsubscribe links included |
+| `EMAIL_LINK_BASE_URL` | Optional. Public address of this server; default `https://functions.dailyok.net` |
+
+DNS for the sending domain `mail.dailyok.net`, all "DNS only" (grey cloud). Resend shows the exact
+hosts and values under Domains > Records; copy them from there. Expect these, plus DMARC:
+
+| Type | Purpose |
+|---|---|
+| TXT (`resend._domainkey...`) | DKIM |
+| TXT (`send...`) | SPF |
+| MX (`send...`) | Bounces |
+| TXT `_dmarc.mail` | DMARC, e.g. `v=DMARC1; p=none; rua=mailto:<a mailbox you read>` |
+
+Leave click and open tracking off for the domain: click tracking rewrites the links in the alerts.
+People who use Apple's Hide My Email get nothing until the sending domain is also registered at
+Apple: Developer portal > Services > Sign in with Apple for Email Communication.
+
 ### 4. Configure Cloudflare DNS
 
 | Record | Type  | Value                |

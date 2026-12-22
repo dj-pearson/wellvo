@@ -60,4 +60,5 @@ jobs:
         # without a Supabase client or network. `deno check` proves they compile;
         # only this proves they are right. Handlers that build a Supabase client
         # at module load are deliberately not imported here.
-        run: deno test
+        # Loopback only: email_server_test.ts sends to a fake provider it starts.
+        run: deno test --allow-net=127.0.0.1

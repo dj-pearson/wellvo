@@ -42,6 +42,8 @@ export interface AlertDeps {
   /** Phone number or null. Throws when it cannot be read. */
   getPhone(userId: string): Promise<string | null>;
   sendSMS(phone: string, recipient: AlertRecipient): Promise<SendResult>;
+  /** Null when this person gets no email: not a channel, so not a failure. */
+  sendEmail?(recipient: AlertRecipient): Promise<SendResult | null>;
   writeLog(row: AlertLogRow): Promise<void>;
 }
 
@@ -56,6 +58,8 @@ export interface FanOutResult {
   rows: AlertLogRow[];
   /** People at least one channel accepted the alert for. */
   reached: number;
+  /** Of those, the people who have it in their inbox and nowhere else. */
+  emailedOnly: number;
   /**
    * Something that might work next time did not work now, as opposed to there
    * being nothing to try (no push token, no phone number).
@@ -65,6 +69,8 @@ export interface FanOutResult {
   unreachedRetryable: boolean;
   /** A text was refused for good. Not retryable, but not "nothing to try" either. */
   smsRefused: boolean;
+  /** Same, for an email. */
+  emailRefused: boolean;
 }
 
 export const LOG_TYPE: Record<AlertRecipient["role"], AlertLogRow["type"]> = {
@@ -78,6 +84,7 @@ export interface ChannelFailure {
   reason: string;
   retryable: boolean;
   smsRefused?: boolean;
+  emailRefused?: boolean;
 }
 
 /** One provider that never answers must not hold up everyone else's alert. */
@@ -214,6 +221,28 @@ async function trySMS(r: AlertRecipient, deps: AlertDeps, ms: number): Promise<C
   }
 }
 
+/** Undefined when this person gets no email. */
+async function tryEmail(
+  r: AlertRecipient,
+  deps: AlertDeps,
+  ms: number,
+): Promise<ChannelFailure | null | undefined> {
+  if (!deps.sendEmail) return undefined;
+  try {
+    const result = await withTimeout(deps.sendEmail(r), ms);
+    if (!result) return undefined;
+    if (result.success) return null;
+    const refused = result.final === true;
+    return {
+      reason: `email failed: ${result.reason || "unknown error"}`,
+      retryable: !refused,
+      emailRefused: refused,
+    };
+  } catch (error) {
+    return { reason: `email failed: ${errorText(error)}`, retryable: true };
+  }
+}
+
 /**
  * The log row for one person. "sent" means at least one channel accepted the
  * alert; a channel that did not work is named either way.
@@ -246,17 +275,24 @@ export async function fanOutAlert(
   let retryable = false;
   let unreachedRetryable = false;
   let smsRefused = false;
+  let emailRefused = false;
+  let emailedOnly = 0;
   const rows = await Promise.all(recipients.map(async (r) => {
-    const channels = await Promise.all([
+    const emailing = tryEmail(r, deps, ms);
+    const direct = await Promise.all([
       tryPush(r, deps, ms),
       ...(options.sms ? [trySMS(r, deps, ms)] : []),
     ]);
+    const email = await emailing;
+    const channels = email === undefined ? direct : [...direct, email];
+    if (email === null && !direct.includes(null)) emailedOnly++;
     const row = buildAlertLogRow(r, channels, options.checkinRequestId ?? null);
     if (channels.some((c) => c?.retryable)) {
       retryable = true;
       if (row.status === "failed") unreachedRetryable = true;
     }
     if (channels.some((c) => c?.smsRefused)) smsRefused = true;
+    if (channels.some((c) => c?.emailRefused)) emailRefused = true;
     await deps.writeLog(row).catch(() => {});
     return row;
   }));
@@ -265,6 +301,8 @@ export async function fanOutAlert(
     reached: rows.filter((r) => r.status === "sent").length,
     retryable,
     unreachedRetryable,
+    emailedOnly,
     smsRefused,
+    emailRefused,
   };
 }

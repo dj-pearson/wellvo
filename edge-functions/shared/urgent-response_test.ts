@@ -138,3 +138,9 @@ Deno.test("the receiver is only told it worked when someone was reached", () => 
   // A viewer has it, but the owner could not even be looked up.
   assertEquals(urgentOutcome({ ...facts, reached: 1, recipientsUnknown: true }), "retry");
 });
+
+Deno.test("an email alone does not tell someone asking for help that their family knows", () => {
+  const facts = { retryable: false, recipientsUnknown: false };
+  assertEquals(urgentOutcome({ ...facts, reached: 1, emailedOnly: 1 }), "retry");
+  assertEquals(urgentOutcome({ ...facts, reached: 2, emailedOnly: 1 }), "reached");
+});

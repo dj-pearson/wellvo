@@ -87,7 +87,7 @@ export function planUrgentAlert(
 /**
  * What the receiver's app is told, and whether the escalation stands down.
  *
- * reached: someone in the family has it.
+ * reached: someone in the family has it on their phone.
  * retry:   nobody has it, or the owner may not. Answered with a 503: installed
  *          apps retry on that, and then tell the receiver it was not sent and to
  *          call.
@@ -100,14 +100,22 @@ export type UrgentOutcome = "reached" | "retry" | "nobody";
 
 export function urgentOutcome(facts: {
   reached: number;
+  /**
+   * How many of `reached` were reached by email alone. An inbox can go unread
+   * for hours, so an accepted email does not tell someone asking for help that
+   * their family knows: they are answered "not sent" and told to call. The email
+   * is not sent again on the retry, and the alert stays open.
+   */
+  emailedOnly?: number;
   /** A send or lookup failed, or the channels the family had are all dead. */
   retryable: boolean;
   /** The owner or the viewers could not be read, so someone may be missing. */
   recipientsUnknown: boolean;
 }): UrgentOutcome {
   if (facts.recipientsUnknown) return "retry";
-  if (facts.reached > 0) return "reached";
-  return facts.retryable ? "retry" : "nobody";
+  const emailedOnly = facts.emailedOnly ?? 0;
+  if (facts.reached > emailedOnly) return "reached";
+  return facts.retryable || emailedOnly > 0 ? "retry" : "nobody";
 }
 
 /**

@@ -276,6 +276,7 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
         receiver_id,
       }),
       sms: buildEscalationSMS(name, "owner_alert"),
+      email: { kind: "missed_checkin", title, text, receiverName: name, checkinRequestId: request_id },
     });
   }
 
@@ -316,6 +317,7 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
         receiver_id,
       }),
       sms: buildEscalationSMS(name, "viewer_alert"),
+      email: { kind: "missed_checkin", title, text, receiverName: name, checkinRequestId: request_id },
     },
   );
 }

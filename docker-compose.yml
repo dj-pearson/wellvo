@@ -36,6 +36,11 @@ services:
       - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
       - TWILIO_FROM_NUMBER=${TWILIO_FROM_NUMBER}
       - TWILIO_MESSAGING_SERVICE_SID=${TWILIO_MESSAGING_SERVICE_SID}
+      # Alert and setup emails; off until all three are set. See coolify/README-DEPLOYMENT.md
+      - RESEND_API_KEY=${RESEND_API_KEY:-}
+      - EMAIL_FROM=${EMAIL_FROM:-}
+      - EMAIL_LINK_SECRET=${EMAIL_LINK_SECRET:-}
+      - EMAIL_LINK_BASE_URL=${EMAIL_LINK_BASE_URL:-https://functions.dailyok.net}
       # Admin dashboard — AI content generation (Coolify Team Shared Variables)
       - AI_DEFAULT_PROVIDER=${AI_DEFAULT_PROVIDER:-anthropic}
       - AI_ENABLE_CACHING=${AI_ENABLE_CACHING:-true}
