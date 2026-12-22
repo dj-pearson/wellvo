@@ -32,7 +32,8 @@ import javax.inject.Singleton
 @Singleton
 class AuthService @Inject constructor(
     private val supabase: SupabaseClient,
-    private val secureStorage: SecureStorage
+    private val secureStorage: SecureStorage,
+    private val backgroundReporting: BackgroundReporting
 ) {
     val sessionStatus: Flow<SessionStatus>
         get() = supabase.auth.sessionStatus
@@ -192,6 +193,9 @@ class AuthService @Inject constructor(
     private data class TimezoneOnly(val timezone: String? = null)
 
     suspend fun signOut() {
+        // First, and not left to the session status: with no connection the
+        // server sign-out can fail without the status ever changing.
+        backgroundReporting.stop()
         try {
             supabase.auth.signOut()
         } catch (_: Exception) { }

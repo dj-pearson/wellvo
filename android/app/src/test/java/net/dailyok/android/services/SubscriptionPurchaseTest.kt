@@ -76,4 +76,17 @@ class SubscriptionPurchaseTest {
 
         assertSame(bought, outcome.await().getOrThrow())
     }
+
+    @Test
+    fun `OK with no purchases ends the purchase instead of hanging`() {
+        for (purchases in listOf(null, mutableListOf<Purchase>())) runTest(UnconfinedTestDispatcher()) {
+            connect(BillingResponseCode.OK)
+            val outcome = async(start = CoroutineStart.UNDISPATCHED) { purchase() }
+
+            service.onPurchasesUpdated(result(BillingResponseCode.OK), purchases)
+
+            val error = outcome.await().exceptionOrNull()
+            assertTrue("got $error", error is BillingError.NothingPurchased)
+        }
+    }
 }

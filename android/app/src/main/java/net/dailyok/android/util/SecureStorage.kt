@@ -37,8 +37,15 @@ class SecureStorage @Inject constructor(
         return prefs.contains(key)
     }
 
+    /**
+     * Forget everything about the signed-in account. The database key stays: it
+     * belongs to the file, and without it the offline queue can't be opened again.
+     */
     fun clear() {
-        prefs.edit().clear().apply()
+        val dbKey = prefs.getString(DB_ENCRYPTION_KEY, null)
+        prefs.edit().clear().apply {
+            if (dbKey != null) putString(DB_ENCRYPTION_KEY, dbKey)
+        }.apply()
     }
 
     fun saveInt(key: String, value: Int) {
@@ -66,10 +73,12 @@ class SecureStorage @Inject constructor(
     }
 
     companion object Keys {
+        const val DB_ENCRYPTION_KEY = "room_db_encryption_key"
         const val AUTH_TOKEN = "auth_token"
         const val REFRESH_TOKEN = "refresh_token"
         const val GOOGLE_USER_ID = "google_user_id"
         const val USER_ID = "user_id"
+        const val FAMILY_ID = "family_id"
         const val PUSH_TOKEN = "push_token"
         const val AUTH_FAILED_ATTEMPTS = "auth_failed_attempts"
         const val AUTH_LOCKOUT_UNTIL = "auth_lockout_until"

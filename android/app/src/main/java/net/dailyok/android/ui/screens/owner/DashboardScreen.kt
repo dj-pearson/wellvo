@@ -668,7 +668,7 @@ private fun AlertsBanner(alerts: List<DailyOKAlert>, onDismiss: (DailyOKAlert) -
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        val driftHours = alert.data?.get("drift_hours")
+                        val driftHours = alert.driftHours
                         if (driftHours != null) {
                             Text(
                                 text = "Shifted by ${"%.1f".format(driftHours)} hours",

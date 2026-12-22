@@ -79,7 +79,10 @@ data class CheckInRequest(
     @SerialName("escalation_step")
     val escalationStep: Int,
     @SerialName("next_escalation_at")
-    val nextEscalationAt: String? = null
+    val nextEscalationAt: String? = null,
+    /** Scheduled window it asks about; null is a day-level or on-demand request. */
+    @SerialName("slot_key")
+    val slotKey: String? = null
 )
 
 @Serializable

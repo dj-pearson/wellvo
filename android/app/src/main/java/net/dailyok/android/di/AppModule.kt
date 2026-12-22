@@ -12,6 +12,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import net.dailyok.android.data.DailyOKDatabase
 import net.dailyok.android.data.OfflineCheckInDao
+import net.dailyok.android.util.SecureStorage
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import java.security.SecureRandom
 import javax.inject.Qualifier
@@ -25,7 +26,7 @@ annotation class SecurePrefs
 @InstallIn(SingletonComponent::class)
 object AppModule {
 
-    private const val DB_KEY_PREF = "room_db_encryption_key"
+    private const val DB_KEY_PREF = SecureStorage.DB_ENCRYPTION_KEY
 
     @Provides
     @Singleton
@@ -78,6 +79,7 @@ object AppModule {
             "dailyok_encrypted.db"
         )
             .openHelperFactory(factory)
+            .addMigrations(*DailyOKDatabase.MIGRATIONS)
             .fallbackToDestructiveMigration()
             .build()
     }

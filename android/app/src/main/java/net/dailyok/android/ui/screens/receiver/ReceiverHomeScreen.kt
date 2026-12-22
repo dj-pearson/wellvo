@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -65,6 +68,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.hilt.navigation.compose.hiltViewModel
 import net.dailyok.android.R
 import net.dailyok.android.ui.components.AmbientBackground
@@ -79,6 +84,7 @@ import net.dailyok.android.ui.theme.DailyOKGreen400
 import net.dailyok.android.ui.theme.DailyOKGreen600
 import net.dailyok.android.ui.theme.DailyOKTeal
 import net.dailyok.android.ui.theme.WarningOrange
+import net.dailyok.android.data.models.CheckInResponseType
 import net.dailyok.android.data.models.Mood
 import net.dailyok.android.data.models.displayName
 import net.dailyok.android.data.models.emoji
@@ -101,6 +107,15 @@ fun ReceiverHomeScreen(
     var showSignOutConfirmation by remember { mutableStateOf(false) }
     var showCelebration by remember { mutableStateOf(false) }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.refresh()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // Track previous state to detect transitions
     var wasCheckedIn by remember { mutableStateOf(state.hasCheckedInToday) }
     var hadError by remember { mutableStateOf(state.errorMessage != null) }
@@ -114,7 +129,7 @@ fun ReceiverHomeScreen(
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             }
             // Only celebrate on confirmed online success (not offline-queued, no error)
-            if (state.errorMessage == null && !isOffline) {
+            if (state.errorMessage == null && !isOffline && !state.checkInSavedOffline && state.urgentResponse == null) {
                 showCelebration = true
             }
         }
@@ -192,6 +207,14 @@ fun ReceiverHomeScreen(
             }
         }
 
+        // Above the states below, so a reload can't hide how a request ended.
+        UrgentStatusCard(
+            state = state.urgent,
+            onRetry = viewModel::retryUrgentRequest,
+            onDismiss = viewModel::dismissUrgentResult,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        )
+
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
@@ -211,6 +234,8 @@ fun ReceiverHomeScreen(
             }
             state.hasCheckedInToday -> {
                 CheckedInState(
+                    savedOffline = state.checkInSavedOffline,
+                    urgentResponse = state.urgentResponse,
                     checkInTime = state.lastCheckIn?.checkedInAt?.let { formatCheckInTime(it) },
                     mood = state.lastCheckIn?.mood,
                     showMoodSelector = state.showMoodSelector,
@@ -445,6 +470,8 @@ private fun CheckInButton(
 
 @Composable
 private fun CheckedInState(
+    savedOffline: Boolean,
+    urgentResponse: CheckInResponseType?,
     checkInTime: String?,
     mood: Mood?,
     showMoodSelector: Boolean,
@@ -465,6 +492,8 @@ private fun CheckedInState(
     onSkipKidResponse: () -> Unit,
     nextCheckInTime: String?
 ) {
+    val statusColor =
+        if (urgentResponse != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -476,19 +505,26 @@ private fun CheckedInState(
             enter = scaleIn() + fadeIn()
         ) {
             Icon(
-                imageVector = Icons.Default.Check,
-                contentDescription = "Checked in",
+                imageVector = if (urgentResponse != null) Icons.Default.Warning else Icons.Default.Check,
+                // The title below says it for a request; "Checked in" would be wrong.
+                contentDescription = if (urgentResponse != null) null else "Checked in",
                 modifier = Modifier.size(80.dp),
-                tint = MaterialTheme.colorScheme.primary
+                tint = statusColor
             )
         }
 
         Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            text = stringResource(R.string.receiver_all_set),
+            text = stringResource(
+                when (urgentResponse) {
+                    CheckInResponseType.NeedHelp -> R.string.receiver_asked_for_help
+                    CheckInResponseType.CallMe -> R.string.receiver_asked_for_call
+                    else -> R.string.receiver_all_set
+                }
+            ),
             style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.primary
+            color = statusColor
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -505,7 +541,14 @@ private fun CheckedInState(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = stringResource(R.string.receiver_checked_in_today),
+                    text = stringResource(
+                        when {
+                            urgentResponse != null -> R.string.receiver_asked_footnote
+                            savedOffline -> R.string.receiver_saved_offline
+                            else -> R.string.receiver_checked_in_today
+                        }
+                    ),
+                    textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )

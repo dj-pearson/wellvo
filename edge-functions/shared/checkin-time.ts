@@ -133,6 +133,29 @@ export function resolveOccurredAt(raw: unknown, now: Date = new Date()): Date {
   return new Date(parsed);
 }
 
+/** The parts of a pending checkin_requests row that decide what answers it. */
+export interface PendingRequest {
+  id: string;
+  type: string;
+  slot_key: string | null;
+  created_at: string;
+}
+
+/**
+ * Whether a check-in replayed from an offline queue answers `request`.
+ *
+ * It answers anything asked before it was made, and the scheduled window it was
+ * made for even when that opened a little later. It does not answer a window or
+ * an on-demand request that came up afterwards: a morning tap delivered at 8pm
+ * would otherwise close the evening request, and nobody would be alerted if the
+ * evening went unanswered. The skew allowance keeps a slow phone clock from
+ * leaving an answered request open.
+ */
+export function replayAnswersRequest(request: PendingRequest, occurredAt: Date, slotKey: string | null): boolean {
+  if (Date.parse(request.created_at) <= occurredAt.getTime() + OCCURRED_AT_MAX_SKEW_MS) return true;
+  return request.type === "scheduled" && (request.slot_key ?? null) === slotKey;
+}
+
 /**
  * Render when a check-in happened, in the receiver's timezone.
  *

@@ -4,7 +4,7 @@ import { endEscalationLiveActivities } from "../../shared/live-activity.ts";
 import { sendFCMNotification, buildFCMAlertPayload } from "../../shared/fcm.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 import { isValidUUID, isValidTimezone, validateLocationFields, sanitizeDisplayName, truncateString, coerceNumericFields } from "../../shared/validation.ts";
-import { localDateString, localDayBoundsUTC, resolveOccurredAt, formatOccurredAt } from "../../shared/checkin-time.ts";
+import { localDateString, localDayBoundsUTC, resolveOccurredAt, formatOccurredAt, replayAnswersRequest } from "../../shared/checkin-time.ts";
 import {
   buildUrgentAlertText,
   buildUrgentSMS,
@@ -16,6 +16,7 @@ import {
   urgentOutcome,
 } from "../../shared/urgent-response.ts";
 import type { PriorAlert, UrgentAlertType, UrgentOutcome } from "../../shared/urgent-response.ts";
+import type { PendingRequest } from "../../shared/checkin-time.ts";
 import { selectAlertRecipients } from "../../shared/alert-fanout.ts";
 import { deliverAlert } from "../../shared/alert-delivery.ts";
 import { logError } from "../../shared/logger.ts";
@@ -199,6 +200,8 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
   // every live check-in as a backfill, so it never closed the pending request
   // and the owner was escalated for a check-in that had happened.
   const isBackfill = localDateString(receiverTz) !== localDateString(receiverTz, occurredAt);
+  // Set only for a replayed check-in; see replayAnswersRequest.
+  const replay = body.occurred_at ? { occurredAt, slotKey } : undefined;
   // Dedup within the receiver's local day. When a slot_key is supplied, dedup
   // per slot so multiple windows/day stay distinct; otherwise fall back to the
   // legacy day-level dedup. Several rows can match: a day can hold more than
@@ -225,7 +228,7 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
   if (existingCheckIn && !alertType) {
     // Already checked in today — return existing check-in (not an error)
     // Still mark pending requests as checked_in below
-    return markRequestsAndRespond(receiverId, familyId, existingCheckIn, isBackfill);
+    return markRequestsAndRespond(receiverId, familyId, existingCheckIn, isBackfill, undefined, replay);
   }
 
   // Calculate distance from home if location is provided
@@ -287,7 +290,7 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
     // A concurrent check-in for the same local day and slot won the race (e.g.
     // the widget and the app at once). It is the same check-in: answer with
     // that row instead of a 500 the client would surface as a failure.
-    return markRequestsAndRespond(receiverId, familyId, checkIn, isBackfill);
+    return markRequestsAndRespond(receiverId, familyId, checkIn, isBackfill, undefined, replay);
   }
   if (!checkIn) return recordFailedResponse();
 
@@ -477,7 +480,7 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
     }
   }
 
-  return markRequestsAndRespond(receiverId, familyId, checkIn, isBackfill);
+  return markRequestsAndRespond(receiverId, familyId, checkIn, isBackfill, undefined, replay);
 }
 
 interface UrgentResponse {
@@ -761,6 +764,7 @@ async function markRequestsAndRespond(
   isBackfill = false,
   /** Urgent responses only: whether anyone in the family was told. */
   alerted?: boolean,
+  replay?: { occurredAt: Date; slotKey: string | null },
 ): Promise<Response> {
   // A backfill answers a day that is already over, so it resolves nothing that
   // is live right now. Clearing today's pending request or ending today's
@@ -769,21 +773,48 @@ async function markRequestsAndRespond(
   // Nor does a request for help that nobody received: escalation is then the
   // only thing still trying to reach someone.
   if (!isBackfill && alerted !== false) {
-    // Mark all pending requests for this receiver+family as checked_in
-    await supabaseAdmin
-      .from("checkin_requests")
-      .update({
-        status: "checked_in",
-        responded_at: new Date().toISOString(),
-      })
-      .eq("receiver_id", receiverId)
-      .eq("family_id", familyId)
-      .eq("status", "pending");
+    // Mark pending requests for this receiver+family as checked_in: all of them
+    // for a live check-in, only the ones it answers for a replayed one.
+    let answered: string[] | null = null;
+    let stillWaiting = false;
+    if (replay) {
+      const { data: pending, error } = await supabaseAdmin
+        .from("checkin_requests")
+        .select("id, type, slot_key, created_at")
+        .eq("receiver_id", receiverId)
+        .eq("family_id", familyId)
+        .eq("status", "pending");
+      if (error) {
+        // Left open, the family may be asked about a check-in that was made.
+        // Closed, they may never hear about one that was not.
+        logError("Pending requests unreadable, leaving them open", error.message, {
+          path: "/process-checkin-response", userId: receiverId,
+        });
+      }
+      const requests = (pending ?? []) as PendingRequest[];
+      answered = requests
+        .filter((r) => replayAnswersRequest(r, replay.occurredAt, replay.slotKey))
+        .map((r) => r.id);
+      stillWaiting = !!error || answered.length < requests.length;
+    }
+    if (answered === null || answered.length > 0) {
+      let update = supabaseAdmin
+        .from("checkin_requests")
+        .update({
+          status: "checked_in",
+          responded_at: new Date().toISOString(),
+        })
+        .eq("receiver_id", receiverId)
+        .eq("family_id", familyId)
+        .eq("status", "pending");
+      if (answered) update = update.in("id", answered);
+      await update;
+    }
 
     // The escalation is resolved — end any running owner Live Activity now so a
     // closed-app owner's Lock Screen stops showing a stale "Overdue" timer
     // (US-IOS127). Best-effort; never blocks/fails the check-in response.
-    await endEscalationLiveActivities(familyId, receiverId);
+    if (!stillWaiting) await endEscalationLiveActivities(familyId, receiverId);
   }
 
   // `backfilled` and `alerted` are additive response fields. Swift's Decodable and the Android

@@ -1,11 +1,20 @@
 package net.dailyok.android.network
 
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.functions.functions
 import io.ktor.client.call.body
-import io.ktor.http.Headers
-import io.ktor.http.HttpHeaders
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.datetime.Clock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -37,7 +46,9 @@ data class CheckInResponseRequest(
      * from the offline queue (US-IOS147). Null for a live check-in, where the
      * server's now() is the same instant.
      */
-    val occurredAt: String? = null
+    val occurredAt: String? = null,
+    /** Scheduled window this answers ("08:00"); null is a day-level check-in. */
+    val slotKey: String? = null
 )
 
 @Serializable
@@ -134,20 +145,62 @@ data class AutoJoinResult(
 
 private val json = Json { ignoreUnknownKeys = true }
 
+private const val SESSION_INIT_WAIT_MS = 2_000L
+private const val SESSION_LOAD_WAIT_MS = 10_000L
+
 @Singleton
 class ApiService @Inject constructor(
     private val supabase: SupabaseClient
 ) {
+    /**
+     * Make the stored session available. supabase-kt drops it from memory when the
+     * app goes to the background, so a notification answer or a worker would be
+     * sent with the anon key and refused.
+     */
+    suspend fun ensureSession() {
+        val auth = supabase.pluginManager.getPluginOrNull(Auth) ?: return
+        try {
+            // A new process is usually already loading it. Joining that load keeps
+            // one refresh token from being used twice.
+            withTimeoutOrNull(SESSION_INIT_WAIT_MS) { auth.awaitInitialization() }
+            withTimeoutOrNull(SESSION_LOAD_WAIT_MS) {
+                val session = auth.currentSessionOrNull()
+                if (session == null) {
+                    if (auth.sessionStatus.value is SessionStatus.Initializing) auth.loadFromStorage()
+                } else if (session.expiresAt <= Clock.System.now()) {
+                    auth.refreshCurrentSession()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The request itself reports what is wrong (offline, signed out).
+        }
+    }
+
     private suspend fun invokeFunction(
         functionName: String,
-        body: JsonObject
+        body: JsonObject,
+        timeoutMs: Long? = null,
+        maxAttempts: Int = 3
     ): String {
-        return withRetry {
+        ensureSession()
+        return withRetry(maxAttempts) {
             try {
-                val response = supabase.functions.invoke(
-                    function = functionName,
-                    body = body
-                )
+                val response = if (timeoutMs == null) {
+                    supabase.functions.invoke(function = functionName, body = body)
+                } else {
+                    supabase.functions.invoke(functionName) {
+                        contentType(ContentType.Application.Json)
+                        setBody(body.toString())
+                        // OkHttp gives up on a silent socket after 10 seconds by
+                        // itself, so the request timeout alone is not enough.
+                        timeout {
+                            requestTimeoutMillis = timeoutMs
+                            socketTimeoutMillis = timeoutMs
+                        }
+                    }
+                }
                 val statusCode = response.status.value
                 val responseBody = response.body<String>()
 
@@ -160,6 +213,9 @@ class ApiService @Inject constructor(
                 }
             } catch (e: DailyOKError) {
                 throw e
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                throw DailyOKError.Network("Request timed out.")
             } catch (e: RestException) {
                 // supabase-kt throws for any non-2xx before the status checks
                 // above run, and its message carries the request URL and
@@ -171,6 +227,9 @@ class ApiService @Inject constructor(
             } catch (e: java.net.SocketTimeoutException) {
                 throw DailyOKError.Network("Request timed out.")
             } catch (e: Exception) {
+                // supabase-kt rewraps the cause, so an UnknownHostException
+                // arrives here with only its message.
+                if (e.message.orEmpty().contains("Unable to resolve host")) throw DailyOKError.Offline()
                 throw DailyOKError.Network(e.message ?: "Network error")
             }
         }
@@ -188,7 +247,11 @@ class ApiService @Inject constructor(
         }
     }
 
-    suspend fun processCheckinResponse(request: CheckInResponseRequest): String {
+    suspend fun processCheckinResponse(
+        request: CheckInResponseRequest,
+        timeoutMs: Long? = null,
+        maxAttempts: Int = 3
+    ): String {
         // The edge function accepts either `checkin_request_id` (notification
         // response path) or `receiver_id` + `family_id` (manual check-in
         // without a pending request). Send whichever the caller provided.
@@ -213,7 +276,8 @@ class ApiService @Inject constructor(
             // dashboard reads "checked in today" for someone who has not
             // touched their phone in three days.
             request.occurredAt?.let { put("occurred_at", it) }
-        })
+            request.slotKey?.let { put("slot_key", it) }
+        }, timeoutMs, maxAttempts)
     }
 
     suspend fun onDemandCheckin(request: OnDemandCheckinRequest): String {

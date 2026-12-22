@@ -21,6 +21,7 @@ import net.dailyok.android.network.AutoJoinResponse
 import net.dailyok.android.network.DailyOKError
 import net.dailyok.android.services.AnalyticsService
 import net.dailyok.android.services.AuthService
+import net.dailyok.android.services.BackgroundReporting
 import net.dailyok.android.ui.navigation.AuthState
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -37,6 +38,7 @@ class AuthViewModelTest {
     private lateinit var authService: AuthService
     private lateinit var apiService: ApiService
     private lateinit var analyticsService: AnalyticsService
+    private val backgroundReporting = mockk<BackgroundReporting>(relaxed = true)
     private lateinit var sessionStatusFlow: MutableStateFlow<SessionStatus>
 
     @Before
@@ -70,7 +72,8 @@ class AuthViewModelTest {
             analyticsService,
             biometricService = mockk(relaxed = true),
             secureStorage = mockk(relaxed = true),
-            pushNotificationService = mockk(relaxed = true)
+            pushNotificationService = mockk(relaxed = true),
+            backgroundReporting = backgroundReporting
         )
     }
 
@@ -218,5 +221,38 @@ class AuthViewModelTest {
         advanceUntilIdle()
         assertEquals(AuthUiState(), vm.uiState.value)
         coVerify { authService.signOut() }
+    }
+
+    // -- Background reports --
+
+    private fun authenticated(role: UserRole?) {
+        every { authService.currentUserId() } returns "u1"
+        coEvery { authService.currentMembershipRole() } returns role
+        sessionStatusFlow.value = mockk<SessionStatus.Authenticated>(relaxed = true)
+    }
+
+    @Test
+    fun `a signed-in receiver starts background reports`() = runTest {
+        createViewModel()
+        authenticated(UserRole.Receiver)
+        advanceUntilIdle()
+
+        verify { backgroundReporting.onRoleKnown(UserRole.Receiver) }
+        verify(exactly = 0) { backgroundReporting.stop() }
+    }
+
+    @Test
+    fun `signing out stops background reports but a lost connection does not`() = runTest {
+        createViewModel()
+        authenticated(UserRole.Receiver)
+        advanceUntilIdle()
+
+        sessionStatusFlow.value = mockk<SessionStatus.RefreshFailure>(relaxed = true)
+        advanceUntilIdle()
+        verify(exactly = 0) { backgroundReporting.stop() }
+
+        sessionStatusFlow.value = SessionStatus.NotAuthenticated(isSignOut = true)
+        advanceUntilIdle()
+        verify { backgroundReporting.stop() }
     }
 }

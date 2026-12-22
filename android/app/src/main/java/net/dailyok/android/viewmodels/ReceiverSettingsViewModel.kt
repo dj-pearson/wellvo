@@ -9,8 +9,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import net.dailyok.android.data.models.DaySchedule
 import net.dailyok.android.data.models.ReceiverMode
@@ -133,7 +135,8 @@ class ReceiverSettingsViewModel @Inject constructor(
                         val hours = mutableMapOf<String, Int>()
                         val minutes = mutableMapOf<String, Int>()
                         for (day in DaySchedule.allDays) {
-                            val time = cs.timeForDay(day)
+                            // The screen shows one time a day: the earliest.
+                            val time = cs.timesForDay(day).firstOrNull()
                             enabled[day] = time != null
                             val parsed = time?.let { parseTime(it) }
                             hours[day] = parsed?.first ?: 8
@@ -186,13 +189,23 @@ class ReceiverSettingsViewModel @Inject constructor(
                     put("mood_tracking_enabled", moodTrackingEnabled.value)
 
                     if (scheduleType.value == ScheduleType.Custom) {
+                        // Later windows can't be edited here, so they are kept:
+                        // dropping one means nobody is alerted when it is missed.
+                        val stored = _settings.value?.customSchedule ?: DaySchedule()
+                        val times = DaySchedule.allDays.filter { customDayEnabled.value[it] == true }.associateWith { day ->
+                            stored.timesWithFirst(day, "%02d:%02d".format(
+                                customDayHours.value[day] ?: 8,
+                                customDayMinutes.value[day] ?: 0
+                            ))
+                        }
+                        val several = times.filterValues { it.size > 1 }
                         putJsonObject("custom_schedule") {
-                            for (day in DaySchedule.allDays) {
-                                if (customDayEnabled.value[day] == true) {
-                                    put(day, "%02d:%02d".format(
-                                        customDayHours.value[day] ?: 8,
-                                        customDayMinutes.value[day] ?: 0
-                                    ))
+                            times.forEach { (day, windows) -> put(day, windows.first()) }
+                            if (several.isNotEmpty()) {
+                                putJsonObject("multiTimes") {
+                                    several.forEach { (day, windows) ->
+                                        putJsonArray(day) { windows.forEach { add(it) } }
+                                    }
                                 }
                             }
                         }
