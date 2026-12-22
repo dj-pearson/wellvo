@@ -157,6 +157,25 @@ Deno.test("a database that cannot record the outcome does not lose the answer", 
   assertEquals([status, body], [200, answer(false)]);
 });
 
+// TOP-023. The apps say "their phone" unless told that this is someone who gets texts.
+Deno.test("someone who checks in by text is never reported as a phone that was missed", async () => {
+  const settings = (reply: Reply) => (c: Call) =>
+    c.target === "receiver_settings" && c.query.get("select") === "check_in_channel" ? reply : undefined;
+  const asked = (reply: Reply) => run({ tokens: [], replies: settings(reply) });
+
+  const text = await asked({ status: 200, body: [{ check_in_channel: "sms" }] });
+  assertEquals([text.status, text.body], [200, { ...answer(false), channel: "sms" }]);
+  assertEquals((await asked({ status: 200, body: [{ check_in_channel: "app" }] })).body, answer(false));
+  // Before migration 00064, or with the database gone, the answer still arrives.
+  for (const reply of [
+    { status: 400, body: { code: "42703", message: "column does not exist" } },
+    { status: 503, body: { message: "starting up" } },
+  ]) {
+    const { status, body } = await asked(reply);
+    assertEquals([status, body], [200, answer(false)]);
+  }
+});
+
 Deno.test("only the owner can ask", async () => {
   const { status, logged } = await run({ userId: "someone-else" });
   assertEquals([status, logged], [403, []]);

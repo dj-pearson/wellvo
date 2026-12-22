@@ -128,6 +128,10 @@ Deno.test("an owner checking on them now sends a text", async () => {
   const r = await run("now");
   assertEquals([r.status, r.body.device_reached, r.texts.length], [200, true, 1]);
   assertStringIncludes(r.texts[0].body, "Anna is checking on you now");
+  assertEquals(r.body.channel, "sms");
+
+  const failed = await run("now", { twilio: Response.json({ code: 20500, message: "internal" }, { status: 500 }) });
+  assertEquals([failed.status, failed.body.device_reached, failed.body.channel], [200, false, "sms"]);
 });
 
 Deno.test("with the flag off nothing here reads or sends anything", async () => {

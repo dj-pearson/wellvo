@@ -209,6 +209,7 @@ struct DashboardView: View {
             } message: { message in
                 Text(message)
             }
+            .unreachedPromptAlert($viewModel.unreachedPrompt)
         }
     }
 
@@ -419,7 +420,7 @@ struct ReceiverStatusCardView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     let card: ReceiverStatusCard
     var isReadOnly: Bool = false
-    /// Returns true when the on-demand request was actually sent, so the card can
+    /// Returns true when the on-demand request actually reached them, so the card can
     /// show an accurate confirmation (and stay quiet on failure).
     let onCheckOn: () async -> Bool
     var onStandDown: (() -> Void)? = nil
@@ -632,7 +633,7 @@ struct ReceiverStatusCardView: View {
                             try? await Task.sleep(nanoseconds: 2_500_000_000)
                             checkOnState = .idle
                         } else {
-                            // Failure is surfaced by the view model's errorMessage.
+                            // The view model says why: errorMessage or unreachedPrompt.
                             checkOnState = .idle
                         }
                     }

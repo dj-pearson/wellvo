@@ -47,6 +47,7 @@ class DashboardScreenTest {
             every { this@mockk.errorMessage } returns MutableStateFlow(errorMessage)
             every { successMessage } returns MutableStateFlow(null)
             every { sendingCheckInFor } returns MutableStateFlow(emptySet())
+            every { unreachedPrompt } returns MutableStateFlow(null)
             every { cooldownUntil } returns MutableStateFlow(emptyMap())
             every { this@mockk.alerts } returns MutableStateFlow(alerts)
         }

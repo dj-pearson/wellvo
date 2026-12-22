@@ -110,11 +110,11 @@ final class OfflineCheckInService: ObservableObject {
         }
     }
 
-    /// Whether an unsynced check-in made today (device-local day) is waiting in
-    /// the queue, so the home screen can say "saved, will send" rather than ask
-    /// for another check-in.
-    func hasUnsyncedCheckInToday(familyId: UUID, receiverId: UUID) -> Bool {
-        guard let context = try? ensureContext() else { return false }
+    /// When the newest unsynced check-in made today (device-local day) was made,
+    /// so the home screen can say "saved, will send" rather than ask for another.
+    /// nil when none is waiting in the queue.
+    func latestUnsyncedCheckInToday(familyId: UUID, receiverId: UUID) -> Date? {
+        guard let context = try? ensureContext() else { return nil }
         let startOfDay = Calendar.current.startOfDay(for: Date())
         let descriptor = FetchDescriptor<OfflineCheckIn>(
             predicate: #Predicate { row in
@@ -124,7 +124,7 @@ final class OfflineCheckInService: ObservableObject {
                 row.createdAt >= startOfDay
             }
         )
-        return ((try? context.fetchCount(descriptor)) ?? 0) > 0
+        return (try? context.fetch(descriptor))?.map(\.createdAt).max()
     }
 
     /// Attempt to check in — queues locally if offline, sends directly if online.

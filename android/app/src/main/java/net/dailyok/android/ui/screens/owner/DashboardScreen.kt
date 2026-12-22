@@ -141,6 +141,7 @@ fun DashboardScreen(
     val isLoading by viewModel.isLoading.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
     val successMessage by viewModel.successMessage.collectAsState()
+    val unreachedPrompt by viewModel.unreachedPrompt.collectAsState()
     val sendingCheckInFor by viewModel.sendingCheckInFor.collectAsState()
     val cooldownUntil by viewModel.cooldownUntil.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -318,6 +319,8 @@ fun DashboardScreen(
             modifier = Modifier.align(Alignment.BottomCenter)
         )
     }
+
+    unreachedPrompt?.let { UnreachedPromptDialog(it, onDismiss = viewModel::dismissUnreachedPrompt) }
 
     if (showWalkthrough) {
         FirstReceiverWalkthrough(

@@ -68,6 +68,7 @@ fun ReceiverSettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val settings by viewModel.settings.collectAsState()
+    val unreachedPrompt by viewModel.unreachedPrompt.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
     val isSendingManual by viewModel.isSendingManual.collectAsState()
@@ -113,6 +114,8 @@ fun ReceiverSettingsScreen(
             viewModel.clearSuccessMessage()
         }
     }
+
+    unreachedPrompt?.let { UnreachedPromptDialog(it, onDismiss = viewModel::dismissUnreachedPrompt) }
 
     Box(modifier = modifier.fillMaxSize()) {
         net.dailyok.android.ui.components.AmbientBackground(
@@ -187,7 +190,7 @@ fun ReceiverSettingsScreen(
                     )
 
                     OutlinedButton(
-                        onClick = { viewModel.sendManualCheckIn() },
+                        onClick = { viewModel.sendManualCheckIn(receiverName) },
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !isSendingManual
                     ) {

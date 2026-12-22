@@ -119,6 +119,13 @@
     <string name="urgent_done">Done</string>
     <string name="urgent_close">Close</string>
 
+    <!-- "Check on them now" got to nobody -->
+    <string name="prompt_phone_not_reached_title">Couldn\'t reach %1$s\'s phone</string>
+    <string name="prompt_phone_not_reached_detail">%1$s may not have seen your check-in request. Give them a call instead.</string>
+    <string name="prompt_text_not_sent_title">Couldn\'t text %1$s</string>
+    <string name="prompt_text_not_sent_detail">Your check-in request didn\'t go through to %1$s. Give them a call instead.</string>
+    <string name="prompt_no_number">There\'s no phone number saved for %1$s, so use the one in your contacts.</string>
+
     <!-- Deleting an account that has no family of its own -->
     <string name="delete_account_title">Delete account</string>
     <string name="delete_account_body">This permanently deletes your account and your check-in history. Your family will no longer hear from you through Daily OK. This cannot be undone.</string>
