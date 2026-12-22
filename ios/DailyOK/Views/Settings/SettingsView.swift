@@ -23,6 +23,15 @@ struct SettingsView: View {
     @AppStorage(EscalationActivityManager.toggleKey) private var liveActivitiesEnabled = true
 
     private var isOwner: Bool { appState.currentUserRole == .owner }
+    /// They check in themselves, so the settings about watching someone don't apply.
+    private var isSolo: Bool { isOwner && appState.familyMode == .solo }
+
+    /// Set when shown as a sheet, which needs its own way out.
+    private let onDone: (() -> Void)?
+
+    init(onDone: (() -> Void)? = nil) {
+        self.onDone = onDone
+    }
 
     var body: some View {
         NavigationStack {
@@ -147,7 +156,7 @@ struct SettingsView: View {
                     }
                     .accessibilityHint("Opens iOS Settings to manage notifications for Daily OK")
 
-                    if isOwner {
+                    if isOwner && !isSolo {
                         Toggle(isOn: $liveActivitiesEnabled) {
                             Label("Live Activity for Missed Check-ins", systemImage: "bell.and.waves.left.and.right")
                         }
@@ -163,6 +172,8 @@ struct SettingsView: View {
                         }
                     }
                 }
+
+                soloEntrySection
 
                 Section("Devices") {
                     NavigationLink {
@@ -252,6 +263,13 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(AmbientBackground(tone: .neutral))
             .navigationTitle("Settings")
+            .toolbar {
+                if let onDone {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done", action: onDone)
+                    }
+                }
+            }
             .alert("Sign Out", isPresented: $showSignOutConfirmation) {
                 Button("Sign Out", role: .destructive) {
                     DailyOKHaptics.warning()
@@ -327,6 +345,22 @@ struct SettingsView: View {
                 Button("OK", role: .cancel) { settingsError = nil }
             } message: { message in
                 Text(message)
+            }
+        }
+    }
+
+    /// The way into 'For myself' for someone who already has a family of their own.
+    @ViewBuilder
+    private var soloEntrySection: some View {
+        if isOwner && !isSolo {
+            Section {
+                Button {
+                    appState.isSettingUpSolo = true
+                } label: {
+                    Label("Check in for myself", systemImage: "person.fill.checkmark")
+                }
+            } footer: {
+                Text("Check in every day yourself, and have a friend alerted if you miss one. This works while nobody else checks in to your family.")
             }
         }
     }

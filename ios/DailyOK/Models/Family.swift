@@ -65,9 +65,11 @@ struct Family: Codable, Identifiable {
     var maxReceivers: Int
     var maxViewers: Int
     let createdAt: Date
+    /// nil from a server without the column (before migration 00065).
+    var mode: FamilyMode? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, name
+        case id, name, mode
         case ownerId = "owner_id"
         case subscriptionTier = "subscription_tier"
         case subscriptionStatus = "subscription_status"

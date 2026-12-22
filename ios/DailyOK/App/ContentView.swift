@@ -16,36 +16,35 @@ struct ContentView: View {
                 case .unauthenticated:
                     AuthView()
                 case .authenticated:
-                    // Only honor an invite/auto-join deep link when the user isn't
-                    // already a member, so a stray link can't demote an owner/viewer.
-                    // Only once the server has confirmed there is no membership:
-                    // a persisted invite token must not be redeemed over a role
-                    // that simply hasn't loaded yet.
-                    if let inviteToken = appState.pendingInviteToken, appState.currentUserRole == nil,
-                       appState.roleResolution == .resolved {
+                    // The rules, and their order, are in `AppHome.resolve`.
+                    switch appState.home {
+                    case .acceptInvite(let inviteToken):
                         ReceiverOnboardingView(inviteToken: inviteToken)
-                    } else if appState.pendingAutoJoin != nil, appState.currentUserRole == nil,
-                              appState.roleResolution == .resolved {
+                    case .acceptAutoJoin:
                         ReceiverOnboardingView(inviteToken: nil)
-                    } else if appState.showPairingCodeEntry {
+                    case .enterCode:
                         PairingCodeEntryView()
-                    } else if appState.isOnboarding {
+                    case .familySetup:
                         OnboardingView()
-                    } else if appState.currentUserRole == .receiver {
+                    case .soloSetup:
+                        SoloSetupView(currentName: authViewModel.currentUser?.displayName)
+                    case .receiver:
                         ReceiverHomeView()
-                    } else if appState.currentUserRole == .viewer {
+                    case .viewer:
                         ViewerTabView()
-                    } else if appState.currentUserRole == .owner {
+                    case .owner:
                         OwnerTabView()
-                    } else if appState.roleResolution == .failed {
-                        // No role, and we could not find out. Never guess — an
+                    case .solo:
+                        SoloHomeView()
+                    case .loadFailed:
+                        // No role, and we could not find out. Never guess: an
                         // owner dashboard shown to a receiver is the failure
                         // this replaces.
                         RoleLoadFailedView { Task { await resolveRole() } }
-                    } else if appState.roleResolution == .resolved {
+                    case .getStarted:
                         // Signed in, genuinely no family: ask, don't assume owner.
                         GetStartedChoiceView()
-                    } else {
+                    case .loading:
                         LaunchScreenView()
                     }
                 }
@@ -100,6 +99,8 @@ struct ContentView: View {
         .onChange(of: authViewModel.authState) { oldState, newState in
             if newState == .unauthenticated {
                 appState.currentUserRole = nil
+                appState.familyMode = .family
+                appState.isSettingUpSolo = false
                 appState.roleResolution = .resolving
                 // Signing out ends any invite in progress, so it can't be
                 // redeemed for whoever signs in next on this device. (A cold
@@ -122,10 +123,12 @@ struct ContentView: View {
         .onChange(of: appState.currentUserRole) { _, role in
             // Keep the offline cache in step with every role change (joining,
             // finishing owner setup, transferring ownership).
-            Task {
-                guard let userId = try? await SupabaseService.shared.client.auth.session.user.id else { return }
-                appState.cacheRole(role, for: userId)
-            }
+            cacheHome(role: role, familyMode: appState.familyMode)
+        }
+        .onChange(of: appState.familyMode) { _, mode in
+            // An owner who started or stopped checking in for themselves.
+            guard appState.currentUserRole == .owner else { return }
+            cacheHome(role: .owner, familyMode: mode)
         }
         .task(id: authViewModel.authState) {
             guard authViewModel.authState == .authenticated,
@@ -137,6 +140,13 @@ struct ContentView: View {
             Task { await AuthService.shared.syncTimezoneIfChanged() }
 
             await resolveRole()
+        }
+    }
+
+    private func cacheHome(role: UserRole?, familyMode: FamilyMode) {
+        Task {
+            guard let userId = try? await SupabaseService.shared.client.auth.session.user.id else { return }
+            appState.cacheHome(role: role, familyMode: familyMode, for: userId)
         }
     }
 
@@ -161,20 +171,20 @@ struct ContentView: View {
         }
 
         if appState.currentUserRole == nil, let cached = appState.cachedRole(for: userId) {
-            appState.currentUserRole = cached
+            appState.open(UserHome(role: cached, familyMode: appState.cachedFamilyMode(for: userId)))
         }
         appState.roleResolution = .resolving
 
-        let role: UserRole?
+        let home: UserHome?
         do {
-            role = try await FamilyService.shared.getCurrentUserRole()
+            home = try await FamilyService.shared.getCurrentHome()
         } catch {
             appState.roleResolution = .failed
             return
         }
 
-        if let role {
-            appState.currentUserRole = role
+        if let home {
+            appState.open(home)
             // Already a member: drop any stale invite/auto-join deep link so it
             // can't surface the receiver onboarding flow over their real home.
             appState.pendingInviteToken = nil
