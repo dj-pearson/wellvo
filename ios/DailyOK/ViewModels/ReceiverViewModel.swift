@@ -87,6 +87,9 @@ final class ReceiverViewModel: ObservableObject {
     @Published var urgentState: UrgentRequestState = .idle
     /// Who to phone if that request does not get through.
     @Published var urgentContact: UrgentContact?
+    private var urgentSentAt: Date?
+    /// How long "sent" may stay up before the choices come back.
+    static let urgentSentDisplaySeconds: TimeInterval = 10 * 60
     /// Overridden by tests; nil means the live services.
     var urgentDependencies: UrgentRequestDependencies?
 
@@ -125,6 +128,13 @@ final class ReceiverViewModel: ObservableObject {
     var lastResponseWasUrgent: Bool {
         guard !checkInSavedOffline, let type = lastCheckIn?.responseType else { return false }
         return type != .ok
+    }
+
+    /// Undo is for an accidental I'm OK. The server undoes the newest response,
+    /// so after a request for help it would delete the family's alert and pause
+    /// escalation without telling them.
+    var canUndo: Bool {
+        undoableUntil != nil && !lastResponseWasUrgent
     }
 
     /// Coalesce reload triggers. `loadStatus` is invoked from `.task`,
@@ -681,10 +691,11 @@ final class ReceiverViewModel: ObservableObject {
             selectedMood = nil
             actionMessage = nil
             if let checkIn {
-                // They are OK now: stop showing an earlier request as unsent.
-                if case .notSent = urgentState { urgentState = .idle }
                 lastCheckIn = checkIn
                 checkInSavedOffline = false
+                // They are OK now: stop showing an earlier request as unsent,
+                // unless the server answered with that request's own row.
+                if case .notSent = urgentState, !lastResponseWasUrgent { urgentState = .idle }
                 // Open the undo grace window for an accidental tap — only for a
                 // check-in the server has; a queued one has no row to undo.
                 startUndoWindow()
@@ -736,6 +747,7 @@ final class ReceiverViewModel: ObservableObject {
                 return
             }
             urgentState = .sent(kind)
+            urgentSentAt = Date()
             hasPendingRequest = false
             if let checkIn = result.checkIn {
                 lastCheckIn = checkIn
@@ -755,6 +767,15 @@ final class ReceiverViewModel: ObservableObject {
     /// reports how it ended.
     func resetUrgentRequest() {
         if case .sending = urgentState { return }
+        urgentState = .idle
+    }
+
+    /// Drop a "sent" result that no longer answers what the receiver is asking
+    /// now, so an earlier request is never mistaken for a new one. Results that
+    /// were not sent stay.
+    func clearSentRequest(olderThan age: TimeInterval = 0, now: Date = Date()) {
+        guard case .sent = urgentState else { return }
+        if let urgentSentAt, now.timeIntervalSince(urgentSentAt) < age { return }
         urgentState = .idle
     }
 
@@ -805,7 +826,7 @@ final class ReceiverViewModel: ObservableObject {
     /// re-opens any requests it closed, and returns the UI to the pre-check-in
     /// state. No-op once the grace window has lapsed.
     func undoCheckIn() async {
-        guard let familyId, let until = undoableUntil, until > Date(), !isUndoing else { return }
+        guard canUndo, let familyId, let until = undoableUntil, until > Date(), !isUndoing else { return }
         isUndoing = true
         defer { isUndoing = false }
         do {

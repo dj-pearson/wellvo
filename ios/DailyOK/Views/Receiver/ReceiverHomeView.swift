@@ -265,6 +265,8 @@ struct ReceiverHomeView: View {
         // screen reflects the true state instead of stale "please check in" UI.
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
+                // The sheet can be left open on "Sent" for hours.
+                viewModel.clearSentRequest(olderThan: ReceiverViewModel.urgentSentDisplaySeconds)
                 Task { await viewModel.loadStatus() }
             }
         }
@@ -307,6 +309,8 @@ struct ReceiverHomeView: View {
             }
             Button {
                 DailyOKHaptics.light()
+                // The sheet may have been closed before its result came in.
+                viewModel.clearSentRequest()
                 showUrgentHelp = true
             } label: {
                 Label {
@@ -343,7 +347,7 @@ struct ReceiverHomeView: View {
         .sheet(isPresented: $showUrgentHelp, onDismiss: {
             // A result that was seen is done with. One that failed stays on the
             // home screen until it is retried or answered with I'm OK.
-            if case .sent = viewModel.urgentState { viewModel.resetUrgentRequest() }
+            viewModel.clearSentRequest()
         }) {
             UrgentHelpView(viewModel: viewModel)
         }
@@ -420,7 +424,10 @@ struct ReceiverHomeView: View {
                     if viewModel.hasCheckedInToday {
                         DailyOKHaptics.success()
                         animateCheckmark()
-                        if !viewModel.checkInSavedOffline {
+                        if viewModel.lastResponseWasUrgent {
+                            // The server answered with today's request for help,
+                            // so "your family has been notified" may be false.
+                        } else if !viewModel.checkInSavedOffline {
                             // Simple Mode keeps the screen calm — skip confetti.
                             if !isSimpleMode { showCelebration = true }
                             // Spoken/audible confirmation for low-vision receivers
@@ -627,7 +634,7 @@ struct ReceiverHomeView: View {
 
             // Undo grace window for an accidental tap (US-IOS048). Visible only
             // while the server-side window is open; clears itself when it lapses.
-            if viewModel.undoableUntil != nil {
+            if viewModel.canUndo {
                 Button {
                     DailyOKHaptics.light()
                     Task { await viewModel.undoCheckIn() }

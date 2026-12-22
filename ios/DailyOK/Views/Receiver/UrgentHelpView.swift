@@ -67,6 +67,7 @@ struct UrgentHelpView: View {
         )
     }
 
+    @ViewBuilder
     private var sending: some View {
         HStack(spacing: 12) {
             ProgressView()
@@ -74,6 +75,7 @@ struct UrgentHelpView: View {
                 .font(.title3.weight(.semibold))
         }
         .accessibilityElement(children: .combine)
+        callFamilyButton
     }
 
     @ViewBuilder
@@ -192,7 +194,10 @@ struct UrgentHelpView: View {
         callFailed = false
         DailyOKHaptics.medium()
         // Outlives this sheet: closing it must not cancel a request for help.
+        // The background time lets it finish if the phone is locked meanwhile.
         Task {
+            let taskId = UIApplication.shared.beginBackgroundTask(withName: "urgent-request")
+            defer { if taskId != .invalid { UIApplication.shared.endBackgroundTask(taskId) } }
             await viewModel.sendUrgentRequest(kind)
             switch viewModel.urgentState {
             case .sent: DailyOKHaptics.success()

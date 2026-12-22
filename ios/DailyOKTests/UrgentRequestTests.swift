@@ -217,6 +217,62 @@ final class UrgentRequestTests: XCTestCase {
         XCTAssertEqual(viewModel.urgentState, .sending(.needHelp))
     }
 
+    // MARK: - After it was sent
+
+    /// A result that lands after the sheet was closed must not greet the next
+    /// tap on "I need help": the new request would look sent without being sent.
+    func testOpeningTheSheetDropsAnEarlierSentResult() async {
+        let backend = FakeBackend()
+        let viewModel = makeViewModel(backend)
+        await viewModel.sendUrgentRequest(.needHelp)
+        XCTAssertEqual(viewModel.urgentState, .sent(.needHelp))
+
+        viewModel.clearSentRequest()
+        XCTAssertEqual(viewModel.urgentState, .idle)
+
+        await viewModel.sendUrgentRequest(.needHelp)
+        XCTAssertEqual(backend.sends.count, 2)
+    }
+
+    func testSentExpiresOnlyOnceItIsOld() async {
+        let viewModel = makeViewModel(FakeBackend())
+        await viewModel.sendUrgentRequest(.needHelp)
+
+        let age = ReceiverViewModel.urgentSentDisplaySeconds
+        viewModel.clearSentRequest(olderThan: age)
+        XCTAssertEqual(viewModel.urgentState, .sent(.needHelp))
+        viewModel.clearSentRequest(olderThan: age, now: Date().addingTimeInterval(age + 1))
+        XCTAssertEqual(viewModel.urgentState, .idle)
+    }
+
+    func testClearingSentKeepsUnfinishedAndFailedRequests() {
+        let viewModel = makeViewModel(FakeBackend())
+        for state in [UrgentRequestState.sending(.callMe), .notSent(.callMe, .failed)] {
+            viewModel.urgentState = state
+            viewModel.clearSentRequest()
+            XCTAssertEqual(viewModel.urgentState, state)
+        }
+    }
+
+    /// I'm OK, then help inside the undo window: Undo would now delete the
+    /// request for help instead of the check-in.
+    func testUndoIsNotOfferedForARequestForHelp() async {
+        let backend = FakeBackend()
+        backend.result = .success(UrgentSendResult(alerted: true, checkIn: makeCheckIn(.needHelp)))
+        let viewModel = makeViewModel(backend)
+        viewModel.hasCheckedInToday = true
+        viewModel.lastCheckIn = makeCheckIn(.ok)
+        viewModel.undoableUntil = Date().addingTimeInterval(60)
+        XCTAssertTrue(viewModel.canUndo)
+
+        await viewModel.sendUrgentRequest(.needHelp)
+
+        XCTAssertFalse(viewModel.canUndo)
+        await viewModel.undoCheckIn()
+        XCTAssertEqual(viewModel.lastCheckIn?.responseType, .needHelp)
+        XCTAssertNil(viewModel.actionMessage)
+    }
+
     // MARK: - Request and response
 
     func testPostUrgentReadsAlertedFromTheServer() async throws {
