@@ -38,6 +38,7 @@ export function buildFriendAlert(name: string, receiverId: string, requestId: st
         // way to call.
         type: "urgent_alert",
         receiver_id: receiverId,
+        recipient_role: "viewer",
       },
     },
     sms: `Daily OK: ${name} missed a check-in and hasn't answered our reminders. ${ASKED_US} ` +

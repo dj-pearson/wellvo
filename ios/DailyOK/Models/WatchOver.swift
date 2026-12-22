@@ -73,7 +73,7 @@ struct AlertTap: Equatable {
     init?(userInfo: [AnyHashable: Any]) {
         guard let type = userInfo["type"] as? String, Self.types.contains(type),
               let id = (userInfo["receiver_id"] as? String).flatMap(UUID.init(uuidString:)) else { return nil }
-        self.init(receiverId: id, isForViewers: type == "viewer_alert")
+        self.init(receiverId: id, isForViewers: type == "viewer_alert" || userInfo["recipient_role"] as? String == "viewer")
     }
 
     /// Whether to open the list when it couldn't be loaded, so that a retry is at hand.

@@ -51,7 +51,7 @@ fun WatchOverHost(
             WatchOver.personToShow(notification.type, notification.receiverId)?.let {
                 // The owner's dashboard is about their own family. Nobody else's shows
                 // everyone they may be alerted about.
-                watchOver.openAlert(it, openIfUnknown = home != UserRole.Owner)
+                watchOver.openAlert(it, openIfUnknown = notification.forViewer || home != UserRole.Owner)
             }
             onNotificationHandled()
         } else if (hasNoFamily || authState is AuthState.Unauthenticated) {

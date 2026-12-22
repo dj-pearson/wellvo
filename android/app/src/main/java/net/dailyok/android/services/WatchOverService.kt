@@ -11,6 +11,7 @@ import net.dailyok.android.data.models.FamilyMember
 import net.dailyok.android.data.models.WatchOver
 import net.dailyok.android.data.models.WatchedPerson
 import net.dailyok.android.network.ApiService
+import net.dailyok.android.network.DailyOKError
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -30,7 +31,8 @@ class WatchOverService @Inject constructor(
     suspend fun people(): List<WatchedPerson> {
         // An alert can open the app before the stored session is back in memory.
         apiService.ensureSession()
-        val me = authService.currentUserId() ?: return emptyList()
+        // Not an empty list: that would say there is nobody to watch over.
+        val me = authService.currentUserId() ?: throw DailyOKError.Auth()
         val ids = supabase.postgrest.from("family_members")
             .select(Columns.list("family_id")) {
                 filter {

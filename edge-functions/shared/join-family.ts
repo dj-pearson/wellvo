@@ -198,7 +198,7 @@ export async function checkInRefusal(
   }
   if (receiving.data?.length) {
     return {
-      error: "You already check in with another family on Daily OK, so you can't use this invite. That family can invite the person who sent it to get alerts about you.",
+      error: "You already check in with another family on Daily OK, so you can't use this invite. Ask that family to remove you first, or to invite the person who sent it to get alerts about you.",
       reason: "already_checks_in",
     };
   }

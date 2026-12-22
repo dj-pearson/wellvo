@@ -148,9 +148,11 @@ class MainActivity : ComponentActivity() {
         notificationContext = NotificationContext(
             type = type,
             requestId = requestId,
-            receiverId = receiverId
+            receiverId = receiverId,
+            forViewer = intent.getBooleanExtra("for_viewer", false)
         )
         intent.removeExtra("notification_type")
+        intent.removeExtra("for_viewer")
         intent.removeExtra("request_id")
         intent.removeExtra("receiver_id")
     }

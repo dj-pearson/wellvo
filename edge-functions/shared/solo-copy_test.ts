@@ -14,7 +14,7 @@ Deno.test("a friend is spoken to as a friend, on every channel, with a way to ca
   for (const text of [alert.apns.aps.alert.body, alert.fcm.body, alert.sms, texts[5]]) assertMatch(text, /friends/);
   assertEquals(alert.apns.aps.category, "URGENT_ALERT");
   assertEquals([alert.apns.receiver_id, alert.fcm.data?.receiver_id], ["receiver", "receiver"]);
-  assertEquals(alert.fcm.data?.type, "urgent_alert");
+  assertEquals([alert.fcm.data?.type, alert.fcm.data?.recipient_role], ["urgent_alert", "viewer"]);
   assertMatch(alert.sms, /Reply STOP to opt out\.$/);
 });
 

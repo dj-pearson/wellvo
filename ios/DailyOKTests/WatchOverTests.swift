@@ -243,6 +243,10 @@ final class WatchOverTests: XCTestCase {
         for type in ["owner_alert", "need_help", "call_me", "geofence_alert", "low_battery_alert"] {
             XCTAssertEqual(tap(type), AlertTap(receiverId: id, isForViewers: false), type)
         }
+        XCTAssertEqual(
+            AlertTap(userInfo: ["type": "need_help", "receiver_id": id.uuidString, "recipient_role": "viewer"]),
+            AlertTap(receiverId: id, isForViewers: true)
+        )
         // Their own check-in, or nobody.
         XCTAssertNil(tap("scheduled"))
         XCTAssertNil(tap("nobody_alerted"))

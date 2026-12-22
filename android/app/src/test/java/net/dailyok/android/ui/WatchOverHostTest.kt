@@ -54,6 +54,7 @@ class WatchOverHostTest {
     private val me = AppUser(id = "me", displayName = "Me", role = ModelRole.Receiver, timezone = "UTC", createdAt = "", updatedAt = "")
 
     private var peopleStatus = 200
+    private var signedInAs: String? = "me"
     private fun user(id: String, name: String, phone: String) =
         """{"id":"$id","display_name":"$name","phone":"$phone","role":"receiver","timezone":"UTC","created_at":"","updated_at":""}"""
 
@@ -89,7 +90,7 @@ class WatchOverHostTest {
         shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>())
             .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         val api = ApiService(backend.client)
-        val authService = mockk<AuthService>(relaxed = true) { every { currentUserId() } returns "me" }
+        val authService = mockk<AuthService>(relaxed = true) { every { currentUserId() } answers { signedInAs } }
         acceptInvite = AcceptInviteViewModel(api)
         watchOver = WatchOverViewModel(WatchOverService(backend.client, api, authService))
         compose.setContent {
@@ -212,6 +213,27 @@ class WatchOverHostTest {
         compose.onNodeWithText("Try again").performClick()
         waitFor("You got an alert about")
         compose.onNodeWithText("Call Mom").assertIsDisplayed()
+    }
+
+    @Test
+    fun `an owner is told when an alert from a family they watch can't be loaded`() {
+        peopleStatus = 400
+        tapped = NotificationContext("LOCATION_ALERT", receiverId = "mom", forViewer = true)
+        role = UserRole.Owner
+        start()
+        waitFor("Try again")
+    }
+
+    @Test
+    fun `a session that can't be loaded isn't shown as nobody to watch over`() {
+        signedInAs = null
+        tapped = NotificationContext("URGENT_ALERT", receiverId = "mom")
+        role = UserRole.Receiver
+        start()
+        waitFor("Try again")
+        signedInAs = "me"
+        compose.onNodeWithText("Try again").performClick()
+        waitFor("Call Mom")
     }
 
     @Test
