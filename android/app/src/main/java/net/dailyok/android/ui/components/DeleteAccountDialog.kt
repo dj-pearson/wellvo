@@ -1,6 +1,7 @@
 package net.dailyok.android.ui.components
 
 import androidx.activity.ComponentActivity
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -28,7 +29,9 @@ import net.dailyok.android.viewmodels.AuthViewModel
 @Composable
 fun DeleteAccountDialog(
     onDismiss: () -> Unit,
-    viewModel: AuthViewModel = hiltViewModel(LocalContext.current as ComponentActivity)
+    viewModel: AuthViewModel = hiltViewModel(LocalContext.current as ComponentActivity),
+    /** What it means for this person and their family. */
+    @StringRes body: Int = R.string.delete_account_body
 ) {
     val state by viewModel.uiState.collectAsState()
     GlassAlertDialog(
@@ -36,7 +39,7 @@ fun DeleteAccountDialog(
         title = { Text(stringResource(R.string.delete_account_title)) },
         text = {
             Column {
-                Text(stringResource(R.string.delete_account_body))
+                Text(stringResource(body))
                 state.errorMessage?.let {
                     Spacer(Modifier.height(12.dp))
                     Text(it, color = MaterialTheme.colorScheme.error)

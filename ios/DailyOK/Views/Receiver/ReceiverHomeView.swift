@@ -18,6 +18,7 @@ struct ReceiverHomeView: View {
     @State private var checkmarkScale: CGFloat = 0.0
     @State private var checkmarkOpacity: Double = 0.0
     @State private var showSignOutConfirmation = false
+    @State private var showDeleteAccount = false
     @State private var showCelebration = false
     @State private var showHealthSharing = false
     @State private var showUrgentHelp = false
@@ -195,61 +196,7 @@ struct ReceiverHomeView: View {
                 availableWidth = newWidth
             }
 
-            // Discreet menu — sign out + link into iOS notification settings.
-            // Placed top-right as an overlay so it stays accessible from either
-            // the check-in button state or the "all set" state without
-            // cluttering the main content.
-            VStack {
-                HStack {
-                    Spacer()
-                    Menu {
-                        // Receiver can self-serve their own display preferences
-                        // here, instead of relying on a remote owner to toggle
-                        // Simple Mode for them.
-                        Section("Display") {
-                            Toggle(isOn: Binding(
-                                get: { viewModel.simpleMode },
-                                set: { newValue in Task { await viewModel.updateSimpleMode(newValue) } }
-                            )) {
-                                Label("Simple Mode", systemImage: "textformat.size.larger")
-                            }
-                            Toggle(isOn: Binding(
-                                get: { viewModel.audioConfirmationEnabled },
-                                set: { newValue in Task { await viewModel.updateAudioConfirmation(newValue) } }
-                            )) {
-                                Label("Spoken Confirmation", systemImage: "speaker.wave.2.fill")
-                            }
-                        }
-                        Button {
-                            if let url = URL(string: UIApplication.openSettingsURLString) {
-                                UIApplication.shared.open(url)
-                            }
-                        } label: {
-                            Label("Notification Settings", systemImage: "bell.badge")
-                        }
-                        Button {
-                            showHealthSharing = true
-                        } label: {
-                            Label("Activity Sharing", systemImage: "figure.walk")
-                        }
-                        Button(role: .destructive) {
-                            showSignOutConfirmation = true
-                        } label: {
-                            Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle.fill")
-                            .font(.title2)
-                            .foregroundStyle(DailyOKColor.green700)
-                            .frame(width: 44, height: 44) // full-size tap target
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("More options")
-                    .accessibilityAddTraits(.isButton)
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 8)
+            moreMenu
 
             CelebrationOverlay(isVisible: $showCelebration) {
                 showCelebration = false
@@ -319,6 +266,73 @@ struct ReceiverHomeView: View {
         } message: {
             Text("You'll stop receiving check-in notifications until you sign back in.")
         }
+    }
+
+    /// Discreet menu — sign out + link into iOS notification settings.
+    /// Placed top-right as an overlay so it stays accessible from either
+    /// the check-in button state or the "all set" state without
+    /// cluttering the main content.
+    private var moreMenu: some View {
+        VStack {
+            HStack {
+                Spacer()
+                Menu {
+                    // Receiver can self-serve their own display preferences
+                    // here, instead of relying on a remote owner to toggle
+                    // Simple Mode for them.
+                    Section("Display") {
+                        Toggle(isOn: Binding(
+                            get: { viewModel.simpleMode },
+                            set: { newValue in Task { await viewModel.updateSimpleMode(newValue) } }
+                        )) {
+                            Label("Simple Mode", systemImage: "textformat.size.larger")
+                        }
+                        Toggle(isOn: Binding(
+                            get: { viewModel.audioConfirmationEnabled },
+                            set: { newValue in Task { await viewModel.updateAudioConfirmation(newValue) } }
+                        )) {
+                            Label("Spoken Confirmation", systemImage: "speaker.wave.2.fill")
+                        }
+                    }
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        Label("Notification Settings", systemImage: "bell.badge")
+                    }
+                    Button {
+                        showHealthSharing = true
+                    } label: {
+                        Label("Activity Sharing", systemImage: "figure.walk")
+                    }
+                    Button(role: .destructive) {
+                        showSignOutConfirmation = true
+                    } label: {
+                        Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                    }
+                    // For myself: they own the family, and Settings has it.
+                    if solo == nil {
+                        Button(role: .destructive) {
+                            showDeleteAccount = true
+                        } label: {
+                            Label("Delete Account", systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(DailyOKColor.green700)
+                        .frame(width: 44, height: 44) // full-size tap target
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("More options")
+                .accessibilityAddTraits(.isButton)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 8)
+        .accountDeletion(.receiver, isPresented: $showDeleteAccount)
     }
 
     /// "I need help": the same in standard, Simple and Kid modes, before and

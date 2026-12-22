@@ -43,7 +43,9 @@ fun GetStartedScreen(
     onSignOut: () -> Unit
 ) {
     var showDeleteAccount by remember { mutableStateOf(false) }
-    if (showDeleteAccount) DeleteAccountDialog(onDismiss = { showDeleteAccount = false })
+    if (showDeleteAccount) {
+        DeleteAccountDialog(onDismiss = { showDeleteAccount = false }, body = R.string.delete_account_body_no_family)
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()

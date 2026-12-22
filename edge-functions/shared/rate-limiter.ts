@@ -52,6 +52,7 @@ export const PG_CRON_ROUTES: ReadonlySet<string> = new Set([
   "/escalation-tick",
   "/send-digest",
   "/invite-nudge",
+  "/member-left",
 ]);
 
 /**

@@ -35,7 +35,7 @@ const faqs = [
   },
   {
     q: 'How do I delete my account and data?',
-    a: 'Go to Settings in the app and select "Delete Account." If you\'re the one who checks in and your phone is an Android, open the three-dot menu at the top right of your home screen and choose "Delete account." Either way, this permanently removes your account and all associated data. If you don\'t see the option, email privacy@dailyok.net and we\'ll delete it for you.',
+    a: 'Go to Settings in the app and select "Delete Account." If you\'re the one who checks in, open the three-dot menu at the top right of your home screen instead and choose "Delete Account." This works the same on iPhone and Android, and permanently removes your account and all associated data. The person who set up your family is told that you have left Daily OK, so they don\'t mistake the silence for a missed check-in. If you set up the family yourself, the whole family group is deleted and check-ins stop for everyone in it. Deleting your account doesn\'t cancel an App Store subscription, so cancel that first. If you don\'t see the option, email privacy@dailyok.net and we\'ll delete it for you.',
   },
 ]
 

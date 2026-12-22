@@ -63,6 +63,10 @@ final class AuthViewModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var isLoading = false
 
+    // Account deletion
+    @Published private(set) var isDeletingAccount = false
+    @Published var accountDeletionError: String?
+
     // Sign-up fields
     @Published var email = ""
     @Published var password = ""
@@ -141,6 +145,8 @@ final class AuthViewModel: ObservableObject {
 
     /// Overridden by tests; nil means the live singletons.
     var signOutDependencies: SignOutDependencies?
+    /// Same, for `deleteAccount`.
+    var accountDeletionDependencies: AccountDeletionDependencies?
 
     /// `bootstrap: false` skips the session/Apple-credential work below, which is
     /// network-bound and would race a test's assertions. Defaults to true, so
@@ -678,6 +684,27 @@ final class AuthViewModel: ObservableObject {
         authState = .unauthenticated
         biometricLocked = false
         clearFormFields()
+    }
+
+    /// Delete the account, then sign out. If the server didn't confirm it, nothing on
+    /// this device changes: the person stays signed in and can try again. (An answer
+    /// lost on the way back counts as that too. Trying again is then harmless.)
+    func deleteAccount() async {
+        guard !isDeletingAccount else { return }
+        isDeletingAccount = true
+        defer { isDeletingAccount = false }
+        accountDeletionError = nil
+
+        let deps = accountDeletionDependencies ?? .live
+        do {
+            try await deps.deleteOnServer()
+        } catch {
+            Log.auth.error("Account deletion failed: \(error.localizedDescription, privacy: .public)")
+            accountDeletionError = String(localized: "We couldn't confirm that your account was deleted, so you're still signed in. Check your connection and try again.")
+            return
+        }
+        await deps.clearReminders()
+        await signOut()
     }
 
     // MARK: - Biometric Authentication
