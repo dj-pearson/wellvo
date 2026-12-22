@@ -7,6 +7,8 @@ import { pushToDevices } from "../../shared/alert-fanout.ts";
 import type { ChannelFailure } from "../../shared/alert-fanout.ts";
 import { deactivatePushToken } from "../../shared/push-tokens.ts";
 import { buildPromptLogRow } from "../../shared/escalation-outcome.ts";
+import { checksInForSelf, countFriends } from "../../shared/solo-family.ts";
+import { soloPromptBody } from "../../shared/solo-copy.ts";
 
 interface SendCheckinRequest {
   receiver_id: string;
@@ -83,7 +85,7 @@ export async function handleSendCheckinNotification(req: Request, _auth: AuthRes
   } else {
     ({ data: request, error: requestError } = await supabaseAdmin
       .from("checkin_requests")
-      .select("id, slot_key")
+      .select("id, slot_key, requested_by")
       .eq("receiver_id", receiver_id)
       .eq("family_id", family_id)
       .eq("status", "pending")
@@ -147,6 +149,7 @@ export async function handleSendCheckinNotification(req: Request, _auth: AuthRes
 
   // Fetch receiver_mode from receiver_settings via family_members
   let receiverMode: string | undefined;
+  let alertsOn = true;
   const { data: memberRow } = await supabaseAdmin
     .from("family_members")
     .select("id")
@@ -158,13 +161,14 @@ export async function handleSendCheckinNotification(req: Request, _auth: AuthRes
   if (memberRow) {
     const { data: settings } = await supabaseAdmin
       .from("receiver_settings")
-      .select("receiver_mode")
+      .select("receiver_mode, escalation_enabled")
       .eq("family_member_id", memberRow.id)
       .single();
 
     if (settings?.receiver_mode) {
       receiverMode = settings.receiver_mode;
     }
+    alertsOn = settings?.escalation_enabled !== false;
   }
 
   const requestId = request?.id || crypto.randomUUID();
@@ -176,6 +180,16 @@ export async function handleSendCheckinNotification(req: Request, _auth: AuthRes
 
   const apnsPayload = buildCheckinPayload(displayName, requestId, type, undefined, receiverMode, slotKey);
   const fcmPayload = buildFCMCheckinPayload(displayName, requestId, receiver_id, type, undefined, receiverMode, slotKey);
+
+  // A solo user prompts themselves, so there is no family to let know. The text is
+  // the one place a build that has never heard of solo families can say it when
+  // nobody would be alerted.
+  if (request?.requested_by === receiver_id && await checksInForSelf(receiver_id, family_id) === "yes") {
+    const promptBody = soloPromptBody(await countFriends(family_id), alertsOn);
+    apnsPayload.aps.alert.body = promptBody;
+    fcmPayload.body = promptBody;
+    fcmPayload.data = { ...fcmPayload.data, body: promptBody };
+  }
 
   // Send to all active tokens, routing by platform
   const { sent, failed, failure } = await pushToDevices(

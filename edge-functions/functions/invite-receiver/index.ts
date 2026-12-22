@@ -3,6 +3,7 @@ import type { AuthResult } from "../../shared/auth.ts";
 import { isValidUUID, isValidTime24H, isValidTimezone, sanitizeDisplayName } from "../../shared/validation.ts";
 import { LIMIT_REACHED_MESSAGE, redeemInvite } from "../../shared/join-family.ts";
 import { buildInviteLink, buildInviteMessage } from "../../shared/invite-message.ts";
+import { checksInForSelf } from "../../shared/solo-family.ts";
 
 interface InviteRequest {
   action?: "create" | "accept";
@@ -95,6 +96,15 @@ async function createInvite(body: InviteRequest, auth: AuthResult): Promise<Resp
   if (!family || family.owner_id !== auth.userId) {
     return new Response(
       JSON.stringify({ error: "Only the family owner can send invites" }),
+      { status: 403, headers: { "Content-Type": "application/json" } }
+    );
+  }
+
+  // redeem_invite refuses a receiver in a solo family. Say so now rather than send
+  // someone an invite that cannot work.
+  if (await checksInForSelf(auth.userId, family_id) === "yes") {
+    return new Response(
+      JSON.stringify({ error: "This family is set up for your own check-ins, so nobody else can check in to it" }),
       { status: 403, headers: { "Content-Type": "application/json" } }
     );
   }

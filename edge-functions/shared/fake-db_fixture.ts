@@ -5,7 +5,7 @@
  * on import, so load the handler inside `withFakeDb`.
  */
 
-export type Reply = { status: number; body: unknown };
+export type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 export interface Call {
   method: string;
   /** Table name, or "rpc/<function>". */
@@ -32,7 +32,7 @@ const fakeFetch: typeof fetch = (input, init) => {
   calls.push(call);
   const reply = answer(call);
   return Promise.resolve(
-    reply.status === 204 ? new Response(null, reply) : Response.json(reply.body, { status: reply.status }),
+    reply.status === 204 ? new Response(null, reply) : Response.json(reply.body, { status: reply.status, headers: reply.headers }),
   );
 };
 
