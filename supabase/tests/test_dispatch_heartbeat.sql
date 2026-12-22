@@ -98,9 +98,14 @@ BEGIN
     UPDATE family_members SET status = 'deactivated' WHERE user_id = v_user;
     v_user := pg_temp.receiver();
     UPDATE families SET subscription_status = 'grace_period' WHERE id = (SELECT family_id FROM family_members WHERE user_id = v_user); -- due
+    -- Cancelled with paid time left (due), and cancelled long after it ended.
+    v_user := pg_temp.receiver();
+    UPDATE families SET subscription_status = 'cancelled', subscription_expires_at = NOW() + INTERVAL '5 days' WHERE id = (SELECT family_id FROM family_members WHERE user_id = v_user);
+    v_user := pg_temp.receiver();
+    UPDATE families SET subscription_status = 'cancelled', subscription_expires_at = NOW() - INTERVAL '30 days' WHERE id = (SELECT family_id FROM family_members WHERE user_id = v_user);
 
     v_before := undispatched_checkins();
-    v_expected := 10;
+    v_expected := 11;
     ASSERT v_before = v_expected, format('counted %s due, expected %s', v_before, v_expected);
 
     PERFORM run_dispatch_scheduled_checkins();

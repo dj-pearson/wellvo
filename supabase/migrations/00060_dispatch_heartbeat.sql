@@ -94,7 +94,7 @@ SET search_path = public, pg_temp AS $$
         CROSS JOIN LATERAL (SELECT COALESCE(z.name, 'America/New_York') AS name) tz
         WHERE rs.is_active AND NOT rs.schedule_paused
           AND fm.status = 'active'
-          AND f.subscription_status IN ('active', 'grace_period')
+          AND subscription_allows_checkins(f.subscription_status, f.subscription_expires_at)
     ), days AS (
         SELECT s.*, CASE
             WHEN schedule_type = 'custom' THEN CASE
