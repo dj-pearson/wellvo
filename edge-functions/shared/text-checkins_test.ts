@@ -162,3 +162,8 @@ Deno.test("redeeming an app invite moves a text receiver to the app", async () =
     );
   }
 });
+
+Deno.test("someone who answered while the prompt was on its way is not asked", async () => {
+  const r = await run("prompt", { replies: (c) => c.target === "checkin_requests" ? { status: 200, body: [] } : undefined });
+  assertEquals([r.status, r.texts, r.logged], [200, [], []]);
+});

@@ -17,6 +17,8 @@
 --   * An 'sms' receiver cannot be active without consent, whoever writes the row.
 --   * purge-text-checkins: nightly clean-up, including accounts of text receivers
 --     who are in no family any more. They cannot sign in to delete them.
+--   * retry-text-stop-notices: a STOP the owner's phone could not be told about is
+--     tried again for a day. Nothing else would ever tell them.
 --   * export_user_data(): 00062's body plus the three tables.
 --     Erasure needs no change: sms_consents cascades from users. An opt-out is kept,
 --     because it must go on being honoured.
@@ -415,7 +417,9 @@ END;
 $$;
 
 -- What a number is to us: every family it checks in to by text, and every one that
--- has asked and not been answered. Empty for a number nobody knows.
+-- has asked and not been answered. Empty for a number nobody knows. 'ended' is someone
+-- who moved to the app and is still in the family: a call for help from the old thread
+-- must not go unheard.
 CREATE OR REPLACE FUNCTION text_context(p_phone TEXT)
 RETURNS JSONB
 LANGUAGE sql STABLE SECURITY DEFINER
@@ -446,12 +450,13 @@ SET search_path = public, pg_temp AS $$
             LEFT JOIN receiver_settings rs ON rs.family_member_id = m.id
             WHERE c.phone = p_phone
               AND ((c.status = 'pending' AND c.expires_at > NOW())
-                   OR (c.status IN ('active', 'stopped') AND m.status = 'active' AND m.role = 'receiver'))
+                   OR (c.status IN ('active', 'stopped', 'ended') AND m.status = 'active' AND m.role = 'receiver'
+                       AND m.user_id = c.user_id))
         ), '[]'));
 $$;
 
 -- The families to tell about a STOP or START: those not told yet, so a repeat after a
--- failure tells the ones it missed.
+-- failure tells the ones it missed. NULL as the number is every one that is overdue.
 CREATE OR REPLACE FUNCTION untold_text_consents(p_phone TEXT, p_status TEXT)
 RETURNS JSONB
 LANGUAGE sql STABLE SECURITY DEFINER
@@ -459,11 +464,30 @@ SET search_path = public, pg_temp AS $$
     SELECT COALESCE(jsonb_agg(jsonb_build_object(
         'consent_id', c.id, 'family_id', c.family_id, 'user_id', c.user_id, 'name', c.name,
         'owner_id', f.owner_id, 'owner_name', o.display_name,
-        'sms_enabled', COALESCE(rs.sms_escalation_enabled, FALSE)) ORDER BY c.id), '[]')
+        'sms_enabled', COALESCE(rs.sms_escalation_enabled, FALSE), 'stopped_at', c.stopped_at,
+        -- START does not undo an owner's pause or a lapsed subscription.
+        'checkins_on', COALESCE(rs.is_active, FALSE)
+            AND subscription_allows_checkins(f.subscription_status, f.subscription_expires_at)) ORDER BY c.id), '[]')
     FROM sms_consents c JOIN families f ON f.id = c.family_id LEFT JOIN users o ON o.id = f.owner_id
     LEFT JOIN receiver_settings rs ON rs.family_member_id = c.family_member_id
-    WHERE c.phone = p_phone AND c.status = p_status AND c.owner_told_at IS NULL;
+    WHERE c.status = p_status AND c.owner_told_at IS NULL
+      AND (c.phone = p_phone
+           OR (p_phone IS NULL AND c.stopped_at BETWEEN NOW() - INTERVAL '1 day' AND NOW() - INTERVAL '2 minutes'));
 $$;
+
+CREATE OR REPLACE FUNCTION retry_text_stop_notices()
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp AS $$
+BEGIN
+    IF untold_text_consents(NULL, 'stopped') <> '[]' THEN
+        PERFORM post_dispatch('/text-receiver', '{"action": "retry_stop_notices"}');
+    END IF;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION retry_text_stop_notices() FROM PUBLIC, anon, authenticated;
+
+SELECT cron.schedule('retry-text-stop-notices', '*/15 * * * *', $$SELECT retry_text_stop_notices()$$);
 
 CREATE OR REPLACE FUNCTION record_sms_opt_out(p_phone TEXT)
 RETURNS JSONB

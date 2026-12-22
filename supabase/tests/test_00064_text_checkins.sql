@@ -210,6 +210,38 @@ BEGIN
     ASSERT (pg_temp.settings(v_family, v_mom)).is_active;
 END $$;
 
+-- A STOP the owner has not heard of is tried again for a day. START leaves a pause alone.
+DO $$
+DECLARE
+    v_phone TEXT := '+15005550135'; v_family UUID := pg_temp.family(pg_temp.person()); v_mom UUID; v_posts BIGINT; v JSONB;
+BEGIN
+    PERFORM pg_temp.ask(v_family, v_phone);
+    v_mom := pg_temp.text_account(v_phone);
+    PERFORM pg_temp.yes(v_family, v_phone, v_mom);
+    UPDATE receiver_settings SET is_active = FALSE WHERE id = (pg_temp.settings(v_family, v_mom)).id;
+    UPDATE sms_consents SET owner_told_at = NOW();
+    PERFORM record_sms_opt_out(v_phone);
+    SELECT COUNT(*) INTO v_posts FROM net.sent;
+    PERFORM retry_text_stop_notices();
+    ASSERT (SELECT COUNT(*) FROM net.sent) = v_posts, 'the first attempt may still be running';
+    UPDATE sms_consents SET stopped_at = NOW() - INTERVAL '5 minutes' WHERE phone = v_phone;
+    PERFORM retry_text_stop_notices();
+    ASSERT (SELECT COUNT(*) FROM net.sent WHERE url LIKE '%/text-receiver'
+              AND body = '{"action": "retry_stop_notices"}') = 1;
+    ASSERT untold_text_consents(NULL, 'stopped')->0->>'family_id' = v_family::text;
+    UPDATE sms_consents SET owner_told_at = NOW() WHERE phone = v_phone;
+    PERFORM retry_text_stop_notices();
+    UPDATE sms_consents SET owner_told_at = NULL, stopped_at = NOW() - INTERVAL '25 hours' WHERE phone = v_phone;
+    PERFORM retry_text_stop_notices();
+    ASSERT (SELECT COUNT(*) FROM net.sent) = v_posts + 1, 'not once told, and not for ever';
+
+    v := record_sms_opt_in(v_phone);
+    ASSERT NOT (v->0->>'checkins_on')::boolean AND NOT (pg_temp.settings(v_family, v_mom)).is_active;
+    UPDATE receiver_settings SET is_active = TRUE WHERE id = (pg_temp.settings(v_family, v_mom)).id;
+    PERFORM record_sms_opt_out(v_phone);
+    ASSERT (record_sms_opt_in(v_phone)->0->>'checkins_on')::boolean;
+END $$;
+
 -- STOP to the consent text is a no, for everyone who asked. So is START alone not a yes.
 DO $$
 DECLARE v_phone TEXT := '+15005550132'; v_family UUID := pg_temp.family(pg_temp.person());
@@ -284,6 +316,10 @@ BEGIN
     ASSERT move_text_receiver_to_app(v_family, v_mom);
     ASSERT (pg_temp.settings(v_family, v_mom)).check_in_channel = 'app' AND (pg_temp.settings(v_family, v_mom)).is_active;
     ASSERT NOT move_text_receiver_to_app(v_family, v_mom);
+    ASSERT text_context(v_phone)->'families'->0->>'status' = 'ended', 'a call for help from the old thread is heard';
+    UPDATE family_members SET status = 'deactivated' WHERE family_id = v_family AND user_id = v_mom;
+    ASSERT text_context(v_phone)->'families' = '[]', 'but not once they have left the family';
+    UPDATE family_members SET status = 'active' WHERE family_id = v_family AND user_id = v_mom;
     ASSERT is_sms_opted_out(v_phone), 'the number is still not to be texted';
 
     PERFORM claim_sms_inbound('SMexport', v_phone, 'stop');
@@ -318,7 +354,11 @@ BEGIN
     PERFORM pg_temp.ask(v_family, '+15005550160');
     v_mom := pg_temp.text_account('+15005550160');
     PERFORM pg_temp.yes(v_family, '+15005550160', v_mom);
+    -- Joined, then removed: a used invite still names them.
+    PERFORM pg_temp.ask(v_family, '+15005550161');
     v_gone := pg_temp.text_account('+15005550161');
+    PERFORM pg_temp.yes(v_family, '+15005550161', v_gone);
+    DELETE FROM family_members WHERE user_id = v_gone;
     v_signed_in := pg_temp.text_account('+15005550162');
     UPDATE auth.users SET phone_confirmed_at = NOW() WHERE id = v_signed_in;
     v_owner := pg_temp.person();
@@ -349,7 +389,7 @@ BEGIN
         'is_sms_opted_out(text)', 'account_for_phone(text)', 'request_text_receiver(uuid,uuid,text,text,time,text)',
         'accept_text_consent(uuid,uuid,text)', 'move_text_receiver_to_app(uuid,uuid)', 'claim_sms_inbound(text,text,text)',
         'text_context(text)', 'untold_text_consents(text,text)', 'record_sms_opt_out(text)', 'record_sms_opt_in(text)',
-        'text_channel_for(uuid,uuid)', 'purge_text_checkins()']::regprocedure[] LOOP
+        'text_channel_for(uuid,uuid)', 'purge_text_checkins()', 'retry_text_stop_notices()']::regprocedure[] LOOP
         ASSERT NOT has_function_privilege('authenticated', f, 'EXECUTE') AND NOT has_function_privilege('anon', f, 'EXECUTE'), f::text;
     END LOOP;
     ASSERT has_function_privilege('service_role', 'text_context(text)', 'EXECUTE');

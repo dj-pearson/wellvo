@@ -32,7 +32,7 @@ const DISTRESS_WORDS = new Set([
   "SICK", "DYING", "TRAPPED", "UNCONSCIOUS",
 ]);
 const DISTRESS_PHRASE =
-  /\b(NOT|ISNT|ARENT|AINT|NEVER) (\w+ )?(OK|OKAY|FINE|WELL|GOOD|ALRIGHT|RIGHT|YES)\b|\bCANT (GET UP|MOVE|STAND|WALK|SEE|FEEL)\b|\b(HEART|CHEST) (ATTACK|PAINS?|HURTS)\b|\bHAD A FALL\b/;
+  /\b(NOT|ISNT|ARENT|AINT|NEVER) (\w+ )?(OK|OKAY|FINE|WELL|GOOD|ALRIGHT|RIGHT|YES)\b|\bCANT (GET UP|MOVE|STAND|WALK|SEE|FEEL)\b|\b(HEART|CHEST) (ATTACK|PAINS?|HURTS)\b|\bHAD A FALL\b|\b(NEED|CALL|GET|SEND) (ME )?(AN? |THE |MY )?(DOCTOR|NURSE|POLICE|PARAMEDICS?)\b/;
 const CALL_ME = /\b(CALL|RING|PHONE) ME\b|^(PLEASE )?CALL( PLEASE| NOW)?$/;
 
 const YES_WORDS = new Set(["YES", "Y", "YEP", "YEAH", "YUP", "YE"]);
@@ -47,8 +47,11 @@ const FILLER = new Set([
 ]);
 const NO = new Set(["NO", "N", "NOPE", "NO THANKS", "NO THANK YOU", "NOT INTERESTED", "WRONG NUMBER"]);
 
-/** Reactions arrive as a text that quotes ours, which has HELP and OK in it. */
-const REACTION = /^\s*(liked|loved|disliked|laughed at|emphasized|questioned|removed an? \w+ from|reacted .{1,8} to)\s+(an? \w+|["\u201c\u00ab])/i;
+/**
+ * Reactions arrive as a text that quotes ours, which has HELP and OK in it. iPhones
+ * send words (Liked "..."), Android phones the emoji itself.
+ */
+const REACTION = /^\s*(?:[^\p{L}\p{N}\s]\S{0,12} to\s+["\u201c\u00ab]|(liked|loved|disliked|laughed at|emphasized|questioned|removed an? \w+ from|reacted .{1,8} to)\s+(an? \w+|["\u201c\u00ab]))/iu;
 
 /**
  * `optOutType` is what Twilio recognised itself, when Advanced Opt-Out is on. Its
@@ -65,6 +68,8 @@ export function classifyText(body: string, optOutType?: string | null): TextKind
     // The thumbs up on a phone keyboard, with or without a skin tone.
     .replace(/[\u{1F44D}\u{1F44C}\u2705]/gu, " OK ")
     .replace(/[^\p{L}\p{N}?]+/gu, " ")
+    // "O.K."
+    .replace(/\bO K\b/g, "OK")
     .trim();
   const asks = text.includes("?");
   const words = text.replaceAll("?", " ").split(" ").filter(Boolean);

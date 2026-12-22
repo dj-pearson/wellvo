@@ -30,10 +30,12 @@ const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString(
 interface TestFamily {
   id: string;
   owner: string;
-  status: "pending" | "active" | "stopped" | "declined";
+  status: "pending" | "active" | "stopped" | "declined" | "ended";
   askedAt: string;
   open: { id: string; slot_key: string | null; created_at: string; type?: string }[];
   told: boolean;
+  /** The owner had turned the check-ins off. */
+  paused?: boolean;
 }
 const family = (id: string, owner: string, over: Partial<TestFamily> = {}): TestFamily => ({
   id, owner, status: "active", askedAt: minutesAgo(5000), open: [], told: true, ...over,
@@ -65,6 +67,7 @@ function world(families: TestFamily[]) {
   const notices = (status: string) =>
     w.families.filter((f) => f.status === status && !f.told).map((f) => ({
       consent_id: f.id, family_id: f.id, user_id: MOM, name: "Mom", owner_id: f.owner, owner_name: f.owner, sms_enabled: false,
+      stopped_at: minutesAgo(1), checkins_on: !f.paused,
     }));
   const ok = (body: unknown): Reply => ({ status: 200, body });
 
@@ -389,6 +392,30 @@ Deno.test("START after STOP brings the check-ins back; so does YES, as at Twilio
   }
 });
 
+Deno.test("START does not claim that check-ins are on when the owner had turned them off", async () => {
+  const w = world([family(FAMILY_A, "anna", { paused: true })]);
+  await text(w, "STOP");
+  const r = await text(w, "START");
+  assertEquals(r.pushes.map((p) => p.title), ["Check-ins are still off"]);
+  assertEquals(r.replies.length, 1);
+  assertStringIncludes(r.replies[0], "are turned off at the moment");
+});
+
+Deno.test("after STOP only what Twilio takes as START brings the texts back", async () => {
+  const w = world([family(FAMILY_A, "anna")]);
+  await text(w, "STOP");
+  await text(w, "yes I'm fine thanks");
+  assertEquals([w.optedOut, w.families[0].status], [true, "stopped"]);
+});
+
+Deno.test("an owner told at the second STOP has one alert in the app, not two", async () => {
+  const w = world([family(FAMILY_A, "anna")]);
+  w.unreachable.add("anna");
+  await text(w, "STOP");
+  await text(w, "STOP");
+  assertEquals(w.alerts.length, 1);
+});
+
 // --- help ------------------------------------------------------------------------
 
 Deno.test("HELP and distress alert the family through the urgent path, after an OK too", async () => {
@@ -426,6 +453,41 @@ Deno.test("HELP still works after STOP", async () => {
   await text(w, "STOP");
   const r = await text(w, "HELP");
   assertEquals([r.pushes.map((p) => p.type), r.replies], [["need_help"], []]);
+});
+
+const down: Reply = { status: 503, body: { message: "down" } };
+
+Deno.test("HELP while its record cannot be written still alerts the family", async () => {
+  const w = world([family(FAMILY_A, "anna")]);
+  w.fail = (c) => c.target === "rpc/claim_sms_inbound" ? down : undefined;
+  const r = await text(w, "HELP");
+  assertEquals([r.status, r.pushes.map((p) => p.type)], [200, ["need_help"]]);
+  assertEquals((await text(w, "OK")).status, 503, "anything else waits for redelivery");
+});
+
+Deno.test("HELP whose first attempt died with a restart is handled, not put off", async () => {
+  const w = world([family(FAMILY_A, "anna")]);
+  w.inbound.set("SMdied", { status: "processing", received_at: minutesAgo(0), kind: "help" });
+  const r = await text(w, "HELP", { sid: "SMdied" });
+  assertEquals([r.status, r.pushes.map((p) => p.type), r.replies.length], [200, ["need_help"], 1]);
+});
+
+Deno.test("HELP while the database is down is never met with silence", async () => {
+  const w = world([family(FAMILY_A, "anna")]);
+  let failures = Infinity;
+  w.fail = (c) => c.target === "rpc/text_context" && failures-- > 0 ? down : undefined;
+  const r = await text(w, "HELP");
+  assertEquals([r.status, r.replies.length], [503, 1]);
+  assertStringIncludes(r.replies[0], "We could NOT reach your family. Please call them yourself.");
+  failures = 1;
+  assertEquals((await text(w, "HELP")).pushes.map((p) => p.type), ["need_help"], "one failed read is tried again");
+});
+
+Deno.test("someone who moved to the app and texts the old number is still heard", async () => {
+  const w = world([family(FAMILY_A, "anna", { status: "ended", open: [prompt(5)] })]);
+  await text(w, "OK");
+  assertEquals([w.checkins.map((c) => c.response_type), w.families[0].open], [["ok"], []]);
+  assertEquals((await text(w, "HELP")).pushes.map((p) => p.type), ["need_help"]);
 });
 
 // --- one number, two families -----------------------------------------------------

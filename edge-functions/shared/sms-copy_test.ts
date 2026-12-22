@@ -9,6 +9,7 @@ const all: Record<string, string> = {
   checkedIn: copy.checkedInReply(copy.listNames(["Anna", "Ben"])),
   welcome: copy.welcomeReply("Anna", "13:30"),
   resumed: copy.resumedReply("Anna"),
+  resumedButOff: copy.resumedButOffReply("Anna"),
   noRoom: copy.noRoomReply("Anna"),
   declined: copy.declinedReply(),
   helpReached: copy.helpReached("Anna"),
@@ -21,7 +22,6 @@ const all: Record<string, string> = {
 
 Deno.test("every text names the sender and stays in the cheap alphabet", () => {
   for (const [name, text] of Object.entries(all)) {
-    // deno-lint-ignore no-control-regex
     assertMatch(text, /^Daily OK: [\x20-\x7e]+$/, name);
     assert(text.length <= 306, `${name} is ${text.length} characters, over two parts`);
   }

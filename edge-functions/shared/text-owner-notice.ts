@@ -18,13 +18,16 @@ export interface OwnerNotice {
   user_id: string | null;
   /** The owner's SMS alerts are on. */
   sms_enabled?: boolean;
+  /** False when START left them without check-ins: paused, or no subscription. */
+  checkins_on?: boolean;
+  stopped_at?: string | null;
 }
 
 type NoticeKind = "stopped" | "resumed" | "agreed" | "declined" | "no_room";
 
 const PATH = "/twilio-inbound";
 
-export function ownerNoticeText(kind: NoticeKind, rawName: string): { title: string; text: string } {
+export function ownerNoticeText(kind: NoticeKind, rawName: string, checkinsOn = true): { title: string; text: string } {
   const name = sanitizeDisplayName(rawName) || "Your family member";
   switch (kind) {
     case "stopped":
@@ -34,6 +37,13 @@ export function ownerNoticeText(kind: NoticeKind, rawName: string): { title: str
           `wrong. They can text START to turn them on again.`,
       };
     case "resumed":
+      if (!checkinsOn) {
+        return {
+          title: "Check-ins are still off",
+          text: `${name} replied START, so we can text them again, but their check-ins are turned off. ` +
+            `Turn them on in the app.`,
+        };
+      }
       return { title: "Check-ins are on again", text: `${name} replied START. Daily check-ins by text continue.` };
     case "agreed":
       return { title: `${name} said yes`, text: `${name} agreed to check in by text. We'll text them every day.` };
@@ -49,11 +59,11 @@ export function ownerNoticeText(kind: NoticeKind, rawName: string): { title: str
 
 /** Never throws: what they asked for has been done, whether or not the owner hears of it. */
 export async function tellOwner(kind: NoticeKind, notice: OwnerNotice): Promise<void> {
-  const { title, text } = ownerNoticeText(kind, notice.name);
+  const { title, text } = ownerNoticeText(kind, notice.name, notice.checkins_on !== false);
   const type = `text_checkins_${kind}`;
   try {
-    let alertId: string | null = null;
-    if (notice.user_id && (kind === "stopped" || kind === "resumed")) {
+    let alertId = kind === "stopped" ? await storedStopAlert(notice, type) : null;
+    if (!alertId && notice.user_id && (kind === "stopped" || kind === "resumed")) {
       const { data, error } = await supabaseAdmin
         .from("alerts")
         .insert({ family_id: notice.family_id, receiver_id: notice.user_id, type, title, message: text })
@@ -88,6 +98,20 @@ export async function tellOwner(kind: NoticeKind, notice: OwnerNotice): Promise<
   } catch (error) {
     logError("Could not tell the owner about a text", error, { path: PATH, kind, userId: notice.owner_id });
   }
+}
+
+/** The row an earlier attempt at the same notice stored. */
+async function storedStopAlert(notice: OwnerNotice, type: string): Promise<string | null> {
+  if (!notice.stopped_at) return null;
+  const { data } = await supabaseAdmin
+    .from("alerts")
+    .select("id")
+    .eq("family_id", notice.family_id)
+    .eq("receiver_id", notice.user_id)
+    .eq("type", type)
+    .gte("created_at", notice.stopped_at)
+    .limit(1);
+  return data?.[0]?.id ?? null;
 }
 
 /**

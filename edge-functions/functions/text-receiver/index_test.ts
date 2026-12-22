@@ -10,7 +10,7 @@ const CONSENT = "33333333-3333-4333-8333-333333333333";
 const env = { TEXT_CHECKINS_ENABLED: "true", TWILIO_ACCOUNT_SID: "test", TWILIO_AUTH_TOKEN: "test", TWILIO_FROM_NUMBER: "+15005550006" };
 const pending: Reply = { status: 200, body: { status: "pending", consent_id: CONSENT, owner_name: "Anna", checkin_time: "09:00" } };
 
-async function call(body: Record<string, unknown>, o: { userId?: string; rpc?: Reply; twilio?: Response; consents?: unknown[] } = {}) {
+async function call(body: Record<string, unknown>, o: { userId?: string; service?: boolean; rpc?: Reply; twilio?: Response; consents?: unknown[] } = {}) {
   const texts: URLSearchParams[] = [];
   const { result, calls } = await quietly(() =>
     withFakeDb(env, (c) => {
@@ -22,7 +22,7 @@ async function call(body: Record<string, unknown>, o: { userId?: string; rpc?: R
       const { handleTextReceiver } = await import("./index.ts");
       const res = await handleTextReceiver(
         new Request("http://edge.test/text-receiver", { method: "POST", body: JSON.stringify({ family_id: FAMILY, ...body }) }),
-        { authenticated: true, isServiceRole: false, userId: "userId" in o ? o.userId : "anna" },
+        { authenticated: true, isServiceRole: o.service === true, userId: "userId" in o ? o.userId : "anna" },
       );
       return { status: res.status, body: await res.json() };
     }, (_, init) => {
@@ -88,4 +88,19 @@ Deno.test("list, cancel and use_app stay inside the owner's family", async () =>
   }
   assertEquals((await call({ action: "cancel", consent_id: CONSENT })).status, 404);
   assertEquals((await call({ action: "use_app", consent_id: CONSENT })).status, 404);
+});
+
+Deno.test("an owner who could not be told about a STOP is told by the retry job", async () => {
+  const notice = { consent_id: CONSENT, family_id: FAMILY, owner_id: "anna", owner_name: "Anna", name: "Mom", user_id: "mom", sms_enabled: true };
+  const rpc = { status: 200, body: [notice] };
+  const retry = { action: "retry_stop_notices", family_id: undefined };
+  const r = await call(retry, { userId: undefined, service: true, rpc });
+  assertEquals([r.status, r.body.notices], [200, 1]);
+  assertEquals(r.calls.find((c) => c.target.startsWith("rpc/"))!.body, { p_phone: null, p_status: "stopped" });
+  const other = await call(retry, { rpc });
+  assertEquals([other.status, other.calls.filter((c) => c.target.startsWith("rpc/"))], [400, []], "not for an owner to call");
+  const create = await call(mom, { userId: undefined, service: true });
+  assertEquals([create.status, create.texts.length], [401, 0], "and the job can do nothing else");
+  // The owner has no phone on file here, so it stays due.
+  assertEquals(r.calls.filter((c) => c.target === "sms_consents"), []);
 });

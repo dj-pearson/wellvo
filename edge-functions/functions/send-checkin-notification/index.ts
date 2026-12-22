@@ -107,10 +107,12 @@ export async function handleSendCheckinNotification(req: Request, _auth: AuthRes
   const channel = await textChannelFor(receiver_id, family_id);
   if (channel === "unknown") return json({ error: "Could not look up how this person checks in" }, 503);
   if (channel !== "app") {
+    // They answered while this was on its way.
+    if (!request) return json({ success: true, skipped: "nothing_to_ask" });
     const outcome = await sendTextPrompt(channel, {
       receiverId: receiver_id,
-      requestId: request?.id ?? null,
-      type: request?.type ?? body.type,
+      requestId: request.id,
+      type: request.type ?? body.type,
       retryLogId,
     });
     return outcome.recorded || !outcome.failure

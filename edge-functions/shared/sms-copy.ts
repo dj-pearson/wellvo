@@ -62,6 +62,11 @@ export const welcomeReply = (ownerName: string | null | undefined, time: string)
 export const resumedReply = (names: string) =>
   `Daily OK: Welcome back. Your daily check-ins with ${names} are on again. Reply HELP if you need help, STOP to end.`;
 
+/** START lets texts through again, but the family had turned the check-ins off. */
+export const resumedButOffReply = (names: string) =>
+  `Daily OK: You can get our texts again. Your daily check-ins with ${names} are turned off at the moment. ` +
+  `Reply HELP if you need help, STOP to end.`;
+
 export const noRoomReply = (ownerName: string | null | undefined) =>
   `Daily OK: Thank you, but we can't start yet. Please ask ${ownerInline(ownerName)} to look in the Daily OK app.`;
 

@@ -32,7 +32,8 @@ const URGENT_RETRY_MS = 2_000;
 
 interface Family extends TextSchedule {
   consent_id: string;
-  status: "pending" | "active" | "stopped";
+  /** "ended": they have moved to the app and are still in the family. */
+  status: "pending" | "active" | "stopped" | "ended";
   family_id: string;
   user_id: string | null;
   name: string;
@@ -90,12 +91,29 @@ export async function handleTwilioInbound(req: Request, _auth?: AuthResult): Pro
   const body = form.get("Body") ?? "";
   let kind = classifyText(body, form.get("OptOutType"));
 
+  const calling = kind === "help" || kind === "call_me";
+  const readContext = () => rpc<Context>("text_context", { p_phone: phone });
   let claimed = false;
   let done = false;
   try {
-    const context = await rpc<Context>("text_context", { p_phone: phone });
-    // Twilio takes a YES after STOP as START, and lets texts through again.
-    if (kind === "yes" && context.opted_out) kind = "start";
+    let context: Context;
+    try {
+      context = await readContext();
+    } catch (error) {
+      if (!calling) throw error;
+      await new Promise((resolve) => setTimeout(resolve, URGENT_RETRY_MS));
+      try {
+        context = await readContext();
+      } catch (again) {
+        // We cannot tell who this is. Better an answer to a stranger than silence to
+        // someone who believes that help is on its way.
+        await reply(phone, copy.helpNotReached("your family"));
+        throw again;
+      }
+    }
+    // Twilio takes the single word YES after STOP as START, and lets texts through
+    // again. A longer yes does not count for Twilio, so not for us either.
+    if (kind === "yes" && context.opted_out && /^\W*yes\W*$/i.test(body)) kind = "start";
     // A number we do not know gets no answer. Its STOP counts all the same: it may
     // belong to someone who gets alerts.
     if (context.families.length === 0 && kind !== "stop" && kind !== "start") return twiml();
@@ -104,10 +122,16 @@ export async function handleTwilioInbound(req: Request, _auth?: AuthResult): Pro
       p_sid: sid,
       p_phone: phone,
       p_kind: kind,
+    }).catch((error) => {
+      if (!calling) throw error;
+      logError("Could not record a call for help, handling it anyway", error, { path: PATH });
+      return { state: "unrecorded", received_at: undefined };
     });
     if (claim.state === "duplicate") return twiml();
-    if (claim.state === "busy") return twiml(503);
-    claimed = true;
+    // For a call for help the other attempt may have died with a restart, and Twilio
+    // will not deliver it a third time. The urgent path does not alert twice.
+    if (claim.state === "busy" && !calling) return twiml(503);
+    claimed = claim.state !== "unrecorded";
     const receivedAt = claim.state === "retry" && claim.received_at ? new Date(claim.received_at) : null;
     done = await act({ phone, body, kind, context, receivedAt });
   } catch (error) {
@@ -127,7 +151,7 @@ export async function handleTwilioInbound(req: Request, _auth?: AuthResult): Pro
 async function act(incoming: Incoming): Promise<boolean> {
   const { kind, phone, context } = incoming;
   const members = context.families.filter((f) => f.user_id && f.status !== "pending");
-  const active = members.filter((f) => f.status === "active");
+  const active = members.filter((f) => f.status !== "stopped");
   const pending = context.families.filter((f) => f.status === "pending");
 
   switch (kind) {
@@ -135,7 +159,7 @@ async function act(incoming: Incoming): Promise<boolean> {
       await stop(phone);
       return true;
     case "start":
-      await start(phone, active, pending);
+      await start(phone, active.filter((f) => f.status === "active"), pending);
       return true;
     case "help":
     case "call_me":
@@ -261,8 +285,9 @@ async function stop(phone: string): Promise<void> {
 async function start(phone: string, active: Family[], pending: Family[]): Promise<void> {
   const resumed = await rpc<OwnerNotice[]>("record_sms_opt_in", { p_phone: phone });
   await Promise.all(resumed.map((f) => tellOwner("resumed", f)));
-  const owners = [...resumed, ...active].map((f) => f.owner_name);
+  const owners = [...resumed.filter((f) => f.checkins_on !== false), ...active].map((f) => f.owner_name);
   if (owners.length > 0) await reply(phone, copy.resumedReply(copy.listNames(owners)));
+  else if (resumed.length > 0) await reply(phone, copy.resumedButOffReply(copy.listNames(resumed.map((f) => f.owner_name))));
   else if (pending.length > 0) await askAgain(phone, pending[0]);
 }
 

@@ -141,6 +141,9 @@ would go unread, and their families would be told they missed check-ins. Move or
 SELECT family_id, name, status FROM sms_consents WHERE status IN ('active', 'stopped');
 ```
 
+If the owner's phone cannot be reached when someone replies STOP, the job `retry-text-stop-notices`
+tries again every 15 minutes for a day.
+
 A number that replies STOP gets no text of any kind from this server until it texts START,
 escalation alerts included. That holds with the feature off too.
 

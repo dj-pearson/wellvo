@@ -6,6 +6,9 @@
  *   cancel   { family_id, consent_id }   withdraws a request that has no answer yet
  *   use_app  { family_id, consent_id }   they have the app now
  *
+ * pg_cron (service role) sends { action: "retry_stop_notices" }: tell the owners who
+ * could not be told about a STOP.
+ *
  * Someone who has agreed is an ordinary member: they are removed like any other.
  */
 
@@ -16,6 +19,8 @@ import { isValidTime24H, isValidTimezone, isValidUUID, sanitizeDisplayName } fro
 import { normalizePhone, sendSMS } from "../../shared/sms.ts";
 import { buildConsentText } from "../../shared/sms-copy.ts";
 import { moveToApp } from "../../shared/text-checkins.ts";
+import { tellOwner } from "../../shared/text-owner-notice.ts";
+import type { OwnerNotice } from "../../shared/text-owner-notice.ts";
 
 const PATH = "/text-receiver";
 
@@ -36,13 +41,15 @@ function json(body: unknown, status = 200): Response {
 const bad = (error: string) => json({ error }, 400);
 
 export async function handleTextReceiver(req: Request, auth: AuthResult): Promise<Response> {
-  if (!auth.userId) return json({ error: "Authentication required" }, 401);
+  if (!auth.userId && !auth.isServiceRole) return json({ error: "Authentication required" }, 401);
   let body: Record<string, unknown>;
   try {
     body = await req.json();
   } catch {
     return bad("Invalid JSON");
   }
+  if (auth.isServiceRole && body?.action === "retry_stop_notices") return await retryStopNotices();
+  if (!auth.userId) return json({ error: "Authentication required" }, 401);
   const familyId = body?.family_id;
   if (typeof familyId !== "string" || !isValidUUID(familyId)) return bad("Invalid family_id format");
 
@@ -64,6 +71,17 @@ export async function handleTextReceiver(req: Request, auth: AuthResult): Promis
     default:
       return bad("Unknown action");
   }
+}
+
+async function retryStopNotices(): Promise<Response> {
+  const { data, error } = await supabaseAdmin.rpc("untold_text_consents", { p_phone: null, p_status: "stopped" });
+  if (error) {
+    logError("Could not read the untold STOPs", error.message, { path: PATH });
+    return json({ error: "Please try again" }, 503);
+  }
+  const notices = (data ?? []) as OwnerNotice[];
+  await Promise.all(notices.map((n) => tellOwner("stopped", n)));
+  return json({ success: true, notices: notices.length });
 }
 
 function refuse(reason: string): Response {
