@@ -173,10 +173,10 @@ struct PairingCodeEntryView: View {
                     _ = try? await PushNotificationService.shared.requestPermission()
                     // This screen can also open for someone who already has a home
                     // (they signed in again to enter a code). Theirs comes first.
-                    let home = (try? await FamilyService.shared.getCurrentUserRole()) ?? role
+                    let home = (try? await FamilyService.shared.getCurrentHome()) ?? UserHome(role: role)
                     appState.showPairingCodeEntry = false
                     appState.isOnboarding = false
-                    appState.currentUserRole = home
+                    appState.open(home)
                 }
             }
             .buttonStyle(.borderedProminent)

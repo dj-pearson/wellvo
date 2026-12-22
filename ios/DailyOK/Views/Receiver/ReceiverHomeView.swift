@@ -1,6 +1,10 @@
 import SwiftUI
 
 struct ReceiverHomeView: View {
+    /// Set for someone who checks in for themselves: adds their schedule and
+    /// friends, and changes the words. When the button shows is the same for all.
+    private let solo: SoloHomeViewModel?
+
     @StateObject private var viewModel = ReceiverViewModel()
     @EnvironmentObject var authViewModel: AuthViewModel
     @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -23,6 +27,10 @@ struct ReceiverHomeView: View {
     /// Width of the scroll view, measured so the check-in button can be capped
     /// to the screen at accessibility text sizes. 0 until first layout.
     @State private var availableWidth: CGFloat = 0
+
+    init(solo: SoloHomeViewModel? = nil) {
+        self.solo = solo
+    }
 
     private var isKidMode: Bool {
         viewModel.receiverMode == .kid
@@ -90,6 +98,11 @@ struct ReceiverHomeView: View {
                             : String(localized: "You are offline", comment: "VoiceOver: offline banner, nothing queued"))
                     }
 
+                    if let solo {
+                        SoloAlertBanner(viewModel: solo)
+                            .padding(.horizontal)
+                    }
+
                     Spacer().frame(height: 20)
 
                     // Streak + 7-day consistency header chips. Both chips
@@ -155,6 +168,13 @@ struct ReceiverHomeView: View {
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(.green)
+                        }
+                        .padding(.horizontal)
+                    }
+
+                    if let solo {
+                        SoloHomeCard(viewModel: solo) {
+                            Task { await viewModel.loadStatus() }
                         }
                         .padding(.horizontal)
                     }
@@ -337,7 +357,9 @@ struct ReceiverHomeView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "I need help", comment: "VoiceOver: opens the urgent request sheet"))
-            .accessibilityHint(String(localized: "Opens a screen where you can ask your family for help or a call", comment: "VoiceOver hint for the I need help button"))
+            .accessibilityHint(solo == nil
+                ? String(localized: "Opens a screen where you can ask your family for help or a call", comment: "VoiceOver hint for the I need help button")
+                : String(localized: "Opens a screen where you can ask your friends for help or a call", comment: "VoiceOver hint for the I need help button, For myself"))
         }
         .padding(.horizontal, 20)
         .padding(.top, 16)
@@ -367,10 +389,10 @@ struct ReceiverHomeView: View {
                 .font(.title3)
                 .foregroundStyle(DailyOKColor.warning)
             VStack(alignment: .leading, spacing: 2) {
-                Text(isKidMode ? "Your family wants to hear from you!" : "Your family is waiting")
+                Text(pendingTitle)
                     .font(.subheadline)
                     .fontWeight(.semibold)
-                Text("Tap \"I'm OK\" below to let them know you're alright.")
+                Text(solo == nil ? "Tap \"I'm OK\" below to let them know you're alright." : "Tap \"I'm OK\" below.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -380,7 +402,18 @@ struct ReceiverHomeView: View {
         .frame(maxWidth: .infinity)
         .glassPill(style: .thin)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Your family is waiting for you to check in.")
+        .accessibilityLabel(solo == nil
+            ? String(localized: "Your family is waiting for you to check in.")
+            : pendingTitle)
+    }
+
+    private var pendingTitle: String {
+        if solo != nil {
+            return String(localized: "It's time to check in", comment: "For myself home: a check-in is due")
+        }
+        return isKidMode
+            ? String(localized: "Your family wants to hear from you!")
+            : String(localized: "Your family is waiting")
     }
 
     /// Lets a receiver who can't act right now defer escalation by 15 minutes
@@ -404,7 +437,9 @@ struct ReceiverHomeView: View {
         .buttonStyle(.bordered)
         .tint(.secondary)
         .disabled(viewModel.isSnoozing)
-        .accessibilityLabel("Remind me in \(ReceiverViewModel.snoozeMinutes) minutes. Defers the alert to your family.")
+        .accessibilityLabel(solo == nil
+            ? String(localized: "Remind me in \(ReceiverViewModel.snoozeMinutes) minutes. Defers the alert to your family.")
+            : String(localized: "Remind me in \(ReceiverViewModel.snoozeMinutes) minutes. Any alert to your friends waits too."))
     }
 
     private var checkInButton: some View {
@@ -432,7 +467,9 @@ struct ReceiverHomeView: View {
                             if !isSimpleMode { showCelebration = true }
                             // Spoken/audible confirmation for low-vision receivers
                             // (only on a confirmed online check-in).
-                            if viewModel.audioConfirmationEnabled { CheckInAudio.confirm() }
+                            if viewModel.audioConfirmationEnabled {
+                                if solo == nil { CheckInAudio.confirm() } else { CheckInAudio.confirm(statusAccessibilityLabel) }
+                            }
                             // No App Store rating prompt here. This screen exists
                             // to be one tap and done; a system dialog two seconds
                             // after "I'm OK" is the opposite. Owners, who use the
@@ -525,7 +562,9 @@ struct ReceiverHomeView: View {
             }
             .buttonStyle(.pressable)
             .disabled(viewModel.isCheckingIn)
-            .accessibilityLabel("Tap to check in and let your family know you're okay")
+            .accessibilityLabel(solo == nil
+                ? String(localized: "Tap to check in and let your family know you're okay")
+                : String(localized: "Tap to check in for today", comment: "VoiceOver: the check-in button, For myself"))
             .accessibilityAddTraits(.isButton)
             .onAppear {
                 // No pulsing in Simple Mode — a steady, calm target is easier
@@ -552,7 +591,7 @@ struct ReceiverHomeView: View {
                     .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             }
 
-            Text("Tap to let your family know you're OK")
+            Text(solo == nil ? "Tap to let your family know you're OK" : "Tap to check in for today")
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -579,14 +618,18 @@ struct ReceiverHomeView: View {
         }
         return viewModel.checkInSavedOffline
             ? String(localized: "Saved on this phone. It will be sent as soon as you're back online.")
-            : String(localized: "Your family has been notified")
+            : solo == nil
+                ? String(localized: "Your family has been notified")
+                : String(localized: "Your check-in for today is recorded.", comment: "For myself home: nobody is told about an I'm OK")
     }
 
     private var statusAccessibilityLabel: String {
         if viewModel.lastResponseWasUrgent { return statusTitle }
         return viewModel.checkInSavedOffline
             ? String(localized: "Check-in saved. It will be sent when you're back online.")
-            : String(localized: "Checked in successfully. Your family has been notified.")
+            : solo == nil
+                ? String(localized: "Checked in successfully. Your family has been notified.")
+                : String(localized: "You're all set. Your check-in for today is recorded.", comment: "VoiceOver and spoken confirmation, For myself")
     }
 
     private var statusCard: some View {
