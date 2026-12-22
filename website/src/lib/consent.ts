@@ -92,6 +92,22 @@ export function syncAnalyticsPage(): void {
 }
 
 /**
+ * Stop GA sending anything until the returned function is called. GA's
+ * outbound-click events carry the full address of the clicked link, which
+ * scrubAnalyticsUrl() can't reach, so a page showing a link with an invite
+ * token in it turns GA off while it is on screen. This is Google's documented
+ * opt-out flag, and it works whether or not GA has loaded yet.
+ */
+export function pauseAnalytics(): () => void {
+  const w = window as unknown as Record<string, unknown>
+  const flag = `ga-disable-${GA_MEASUREMENT_ID}`
+  w[flag] = true
+  return () => {
+    delete w[flag]
+  }
+}
+
+/**
  * Inject and initialize GA4. Idempotent and safe to call more than once.
  * Only call after consent === 'granted'.
  */

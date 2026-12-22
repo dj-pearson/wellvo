@@ -35,7 +35,7 @@ const faqs = [
   },
   {
     q: 'How do I delete my account and data?',
-    a: 'Go to Settings in the app and select "Delete Account." This will permanently remove your account and all associated data. You can also email privacy@dailyok.net to request deletion.',
+    a: 'Go to Settings in the app and select "Delete Account." If you\'re the one who checks in and your phone is an Android, open the three-dot menu at the top right of your home screen and choose "Delete account." Either way, this permanently removes your account and all associated data. If you don\'t see the option, email privacy@dailyok.net and we\'ll delete it for you.',
   },
 ]
 
