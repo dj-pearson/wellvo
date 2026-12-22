@@ -21,6 +21,7 @@ struct ReceiverHomeView: View {
     @State private var showDeleteAccount = false
     @State private var showCelebration = false
     @State private var showHealthSharing = false
+    @State private var watchOverSheet: WatchOverSheet?
     @State private var showUrgentHelp = false
     @ScaledMetric(relativeTo: .largeTitle) private var buttonDiameter: CGFloat = 200
     @ScaledMetric(relativeTo: .title) private var tapIconSize: CGFloat = 40
@@ -205,6 +206,7 @@ struct ReceiverHomeView: View {
         .sheet(isPresented: $showHealthSharing) {
             HealthSharingView()
         }
+        .sheet(item: $watchOverSheet) { WatchOverSheetView(sheet: $0) }
         .task {
             await viewModel.loadStatus()
             // US-IOS017: refresh the opt-in passive "active today" signal (no-op
@@ -306,6 +308,8 @@ struct ReceiverHomeView: View {
                     } label: {
                         Label("Activity Sharing", systemImage: "figure.walk")
                     }
+                    // Someone who checks in for themselves has these in Settings.
+                    if solo == nil { WatchOverMenu(sheet: $watchOverSheet) }
                     Button(role: .destructive) {
                         showSignOutConfirmation = true
                     } label: {

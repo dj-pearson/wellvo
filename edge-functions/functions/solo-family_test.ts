@@ -89,7 +89,7 @@ function database(w: World) {
 }
 
 type Handler = (req: Request, auth: AuthResult) => Promise<Response>;
-interface Push { device: string; title: string; body: string; category?: string }
+interface Push { device: string; title: string; body: string; category?: string; recipient?: string }
 
 /** Calls one handler, `times` over, and returns what it answered, sent and wrote. */
 async function call(world: World, body: Record<string, unknown>, load: () => Promise<Handler>, auth?: AuthResult, times = 1) {
@@ -116,8 +116,8 @@ async function call(world: World, body: Record<string, unknown>, load: () => Pro
       }
       const device = url.pathname.split("/").pop()!;
       if (device.startsWith("broken")) return Response.json({ reason: "InternalServerError" }, { status: 500 });
-      const { aps } = JSON.parse(String(init.body));
-      pushes.push({ device, ...aps.alert, category: aps.category });
+      const { aps, recipient_role } = JSON.parse(String(init.body));
+      pushes.push({ device, ...aps.alert, category: aps.category, ...(recipient_role && { recipient: recipient_role }) });
       return new Response(null);
     });
     return { ...result, calls, pushes, texts, devices: pushes.map((p) => p.device).sort() };
@@ -207,6 +207,16 @@ Deno.test("a solo owner's call for help goes to every friend, in words meant for
   assertMatch(r.pushes[0].body, /Sam checked in but indicated they need help\. You're one of the friends/);
   assertEquals(r.texts.length, 1);
   assertMatch(r.texts[0], /^\+15005550012: .*friends/);
+});
+
+Deno.test("a call for help says who got it as a viewer, so their app can tell it from one about their own family", async () => {
+  const r = await checkIn({
+    mode: "family", person: "44444444-4444-4444-8444-444444444444", role: "receiver", viewers: ["friend"],
+    devices: { [OWNER]: ["owner-phone"], friend: ["friend-phone"] },
+  }, { response_type: "need_help" });
+  assertEquals(Object.fromEntries(r.pushes.map((p) => [p.device, p.recipient])), {
+    "owner-phone": "owner", "friend-phone": "viewer",
+  });
 });
 
 Deno.test("a call for help with nobody to alert is never answered as sent, and leaves the request open", async () => {

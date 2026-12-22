@@ -350,6 +350,7 @@ fun ReceiverHomeScreen(
                     context.startActivity(intent)
                 }
             )
+            net.dailyok.android.ui.screens.watchover.WatchOverMenuItems(onChosen = { menuExpanded = false })
             DropdownMenuItem(
                 text = { Text("Sign Out") },
                 leadingIcon = { Icon(Icons.Default.ExitToApp, contentDescription = null) },

@@ -41,6 +41,7 @@ struct SettingsView: View {
                 notificationsSection
                 alertEmailSection
                 soloEntrySection
+                WatchOverSection()
                 devicesSection
                 feedbackSection
                 dataSection

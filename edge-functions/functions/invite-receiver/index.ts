@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "../../shared/supabase.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 import { isValidUUID, isValidTime24H, isValidTimezone, sanitizeDisplayName } from "../../shared/validation.ts";
-import { joinRefusal, limitReachedMessage, redeemInvite } from "../../shared/join-family.ts";
+import { checkInRefusal, joinRefusal, limitReachedMessage, redeemInvite } from "../../shared/join-family.ts";
 import { generateInviteToken, generatePairingCode, isValidPhone } from "../../shared/invite-credentials.ts";
 import { buildInviteLink, buildInviteMessage } from "../../shared/invite-message.ts";
 import { checksInForSelf } from "../../shared/solo-family.ts";
@@ -239,6 +239,8 @@ async function acceptInvite(body: InviteRequest, auth: AuthResult): Promise<Resp
 
   const refusal = joinRefusal(invite.role, body);
   if (refusal) return json(refusal, 403);
+  const elsewhere = await checkInRefusal(invite, acceptingUserId);
+  if (elsewhere) return json(elsewhere, elsewhere.reason === "unavailable" ? 503 : 403);
 
   const result = await redeemInvite(invite.id, acceptingUserId, body.timezone);
 

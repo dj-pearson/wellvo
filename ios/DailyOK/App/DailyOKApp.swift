@@ -81,11 +81,8 @@ struct DailyOKApp: App {
                 guard path == "/invite" || path == "/invite/" || path.hasPrefix("/invite/") else { return }
             }
             guard let token = Self.inviteToken(from: components) else { return }
-            // Don't let an invite link hijack an already-onboarded member and
-            // demote them into the receiver onboarding flow. If we already know
-            // their role, ignore the token. (ContentView also re-resolves role
-            // and clears a stale token on cold-start from a link.)
-            guard appState.currentUserRole == nil else { return }
+            // With a home, WatchOverPresenter asks whether to accept it and the home
+            // stays. The join screens open only for someone with no family (AppHome).
             appState.pendingInviteToken = token
         case "dashboard":
             // Owner status widget tap (dailyok://dashboard) — jump to the

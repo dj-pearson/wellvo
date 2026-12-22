@@ -228,6 +228,11 @@
 		B1E00172 /* SoloHomeViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E00172; };
 		B1F00170 /* FamilyViewersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00170; };
 		B1F00260 /* AccountDeletionConfirmation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00260; };
+		B1B00172 /* WatchOver.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00172; };
+		B1E00174 /* WatchOverViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E00174; };
+		B1E00173 /* AcceptInviteViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E00173; };
+		B1F00175 /* WatchOverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00175; };
+		B1F00174 /* AcceptInviteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00174; };
 		B1F00171 /* SoloSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00171; };
 		B1F00172 /* SoloHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00172; };
 		B1F00173 /* SoloScheduleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00173; };
@@ -236,6 +241,7 @@
 		B3U00172 /* FamilyViewersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00172; };
 		B3U00260 /* AccountDeletionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00260; };
 		B3U00250 /* AlertEmailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00250; };
+		B3U00173 /* WatchOverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00173; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -437,6 +443,11 @@
 		F1E00172 /* SoloHomeViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoloHomeViewModel.swift; sourceTree = "<group>"; };
 		F1F00170 /* FamilyViewersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyViewersView.swift; sourceTree = "<group>"; };
 		F1F00260 /* AccountDeletionConfirmation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountDeletionConfirmation.swift; sourceTree = "<group>"; };
+		F1B00172 /* WatchOver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOver.swift; sourceTree = "<group>"; };
+		F1E00174 /* WatchOverViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOverViewModel.swift; sourceTree = "<group>"; };
+		F1E00173 /* AcceptInviteViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AcceptInviteViewModel.swift; sourceTree = "<group>"; };
+		F1F00175 /* WatchOverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOverView.swift; sourceTree = "<group>"; };
+		F1F00174 /* AcceptInviteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AcceptInviteView.swift; sourceTree = "<group>"; };
 		F1F00171 /* SoloSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoloSetupView.swift; sourceTree = "<group>"; };
 		F1F00172 /* SoloHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoloHomeView.swift; sourceTree = "<group>"; };
 		F1F00173 /* SoloScheduleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoloScheduleView.swift; sourceTree = "<group>"; };
@@ -445,6 +456,7 @@
 		F3U00172 /* FamilyViewersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyViewersTests.swift; sourceTree = "<group>"; };
 		F3U00260 /* AccountDeletionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountDeletionTests.swift; sourceTree = "<group>"; };
 		F3U00250 /* AlertEmailTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertEmailTests.swift; sourceTree = "<group>"; };
+		F3U00173 /* WatchOverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOverTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXContainerItemProxy section */
@@ -775,6 +787,7 @@
 				F1B00020 /* UrgentRequest.swift */,
 				F1B00171 /* FamilyViewers.swift */,
 				F1B00260 /* AccountDeletion.swift */,
+				F1B00172 /* WatchOver.swift */,
 				F1B00170 /* FamilyMode.swift */,
 				F1B00023 /* CheckInPrompt.swift */,
 				F1B00024 /* OnDemandCheckInResult.swift */,
@@ -840,6 +853,8 @@
 				F1E00171 /* SoloSetupViewModel.swift */,
 				F1E00170 /* FamilyViewersViewModel.swift */,
 				F1E00250 /* AlertEmailViewModel.swift */,
+				F1E00174 /* WatchOverViewModel.swift */,
+				F1E00173 /* AcceptInviteViewModel.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -884,6 +899,8 @@
 				F1F00030 /* InviteMessageComposer.swift */,
 				F1F00170 /* FamilyViewersView.swift */,
 				F1F00260 /* AccountDeletionConfirmation.swift */,
+				F1F00175 /* WatchOverView.swift */,
+				F1F00174 /* AcceptInviteView.swift */,
 			);
 			path = Components;
 			sourceTree = "<group>";
@@ -978,6 +995,7 @@
 				F3U00172 /* FamilyViewersTests.swift */,
 				F3U00260 /* AccountDeletionTests.swift */,
 				F3U00250 /* AlertEmailTests.swift */,
+				F3U00173 /* WatchOverTests.swift */,
 				F3U00171 /* SoloFamilyTests.swift */,
 				F3U00170 /* AppHomeTests.swift */,
 				F3U00023 /* CheckInPromptTests.swift */,
@@ -1203,6 +1221,7 @@
 				B1B00020 /* UrgentRequest.swift in Sources */,
 				B1B00171 /* FamilyViewers.swift in Sources */,
 				B1B00260 /* AccountDeletion.swift in Sources */,
+				B1B00172 /* WatchOver.swift in Sources */,
 				B1B00170 /* FamilyMode.swift in Sources */,
 				B1B00023 /* CheckInPrompt.swift in Sources */,
 				B1B00024 /* OnDemandCheckInResult.swift in Sources */,
@@ -1229,6 +1248,8 @@
 				B1E00171 /* SoloSetupViewModel.swift in Sources */,
 				B1E00170 /* FamilyViewersViewModel.swift in Sources */,
 				B1E00250 /* AlertEmailViewModel.swift in Sources */,
+				B1E00174 /* WatchOverViewModel.swift in Sources */,
+				B1E00173 /* AcceptInviteViewModel.swift in Sources */,
 				B1F00001 /* AuthView.swift in Sources */,
 				B1F00002 /* OnboardingView.swift in Sources */,
 				B1F00003 /* ReceiverOnboardingView.swift in Sources */,
@@ -1286,6 +1307,8 @@
 				B1F00030 /* InviteMessageComposer.swift in Sources */,
 				B1F00170 /* FamilyViewersView.swift in Sources */,
 				B1F00260 /* AccountDeletionConfirmation.swift in Sources */,
+				B1F00175 /* WatchOverView.swift in Sources */,
+				B1F00174 /* AcceptInviteView.swift in Sources */,
 				B1S00001 /* SharedAppGroup.swift in Sources */,
 				B1S00002 /* SharedCheckInState.swift in Sources */,
 				B1S00003 /* SharedCheckInClient.swift in Sources */,
@@ -1341,6 +1364,7 @@
 				B3U00172 /* FamilyViewersTests.swift in Sources */,
 				B3U00260 /* AccountDeletionTests.swift in Sources */,
 				B3U00250 /* AlertEmailTests.swift in Sources */,
+				B3U00173 /* WatchOverTests.swift in Sources */,
 				B3U00171 /* SoloFamilyTests.swift in Sources */,
 				B3U00170 /* AppHomeTests.swift in Sources */,
 				B3U00023 /* CheckInPromptTests.swift in Sources */,

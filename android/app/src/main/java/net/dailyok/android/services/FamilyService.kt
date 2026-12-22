@@ -55,17 +55,28 @@ class FamilyService @Inject constructor(
 
     suspend fun getFamily(userId: String): Family? {
         try {
-            // Earliest join wins — keeps owner + receiver apps agreeing on the
-            // same family when stray duplicates exist in the DB.
+            // The same family the app opened for: their own, then the one they check in
+            // to, then one they only get alerts about (AuthService.currentMembershipRole).
+            supabase.postgrest.from("families")
+                .select {
+                    filter { eq("owner_id", userId) }
+                    order("created_at", Order.ASCENDING)
+                    limit(1)
+                }
+                .decodeList<Family>()
+                .firstOrNull()
+                ?.let { return it }
+
+            // Within a role the earliest join wins, so that the owner's and the
+            // receiver's apps agree when stray duplicates exist in the DB.
             val member = supabase.postgrest.from("family_members")
                 .select {
                     filter { eq("user_id", userId) }
                     filter { eq("status", "active") }
                     order("joined_at", Order.ASCENDING)
-                    limit(1)
                 }
                 .decodeList<FamilyMember>()
-                .firstOrNull()
+                .minByOrNull { it.role.ordinal }
                 ?: return null
 
             return supabase.postgrest.from("families")

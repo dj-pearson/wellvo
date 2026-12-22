@@ -144,11 +144,10 @@ actor FamilyService {
             .eq("user_id", value: session.user.id.uuidString)
             .eq("status", value: MemberStatus.active.rawValue)
             .order("joined_at", ascending: true)
-            .limit(1)
             .execute()
             .value
 
-        guard let membership = memberships.first else { return nil }
+        guard let membership = WatchOver.homeMembership(memberships) else { return nil }
 
         let family: Family = try await supabase
             .from("families")
@@ -315,6 +314,60 @@ actor FamilyService {
         )
     }
 
+    // MARK: - Who this user watches over
+
+    private struct FamilyIdRow: Decodable {
+        let family_id: UUID
+    }
+
+    private struct CheckedInAtRow: Decodable {
+        let checked_in_at: Date
+    }
+
+    /// Everyone this user gets alerts about, in every family where they are a viewer.
+    func watchedPeople() async throws -> [WatchedPerson] {
+        let me = try await supabase.auth.session.user.id
+        let rows: [FamilyIdRow] = try await supabase
+            .from("family_members")
+            .select("family_id")
+            .eq("user_id", value: me.uuidString)
+            .eq("role", value: UserRole.viewer.rawValue)
+            .eq("status", value: MemberStatus.active.rawValue)
+            .execute()
+            .value
+        let ids = rows.map(\.family_id.uuidString)
+        guard !ids.isEmpty else { return [] }
+
+        let families: [Family] = try await supabase
+            .from("families")
+            .select()
+            .in("id", values: ids)
+            .execute()
+            .value
+        let members: [FamilyMember] = try await supabase
+            .from("family_members")
+            .select("*, users(*)")
+            .in("family_id", values: ids)
+            .eq("status", value: MemberStatus.active.rawValue)
+            .execute()
+            .value
+        return WatchOver.people(me: me, families: families, members: members)
+    }
+
+    /// nil when they never checked in.
+    func lastCheckIn(of person: WatchedPerson) async throws -> Date? {
+        let rows: [CheckedInAtRow] = try await supabase
+            .from("checkins")
+            .select("checked_in_at")
+            .eq("receiver_id", value: person.userId.uuidString)
+            .eq("family_id", value: person.familyId.uuidString)
+            .order("checked_in_at", ascending: false)
+            .limit(1)
+            .execute()
+            .value
+        return rows.first?.checked_in_at
+    }
+
     func getFamilyMembers(familyId: UUID) async throws -> [FamilyMember] {
         let members: [FamilyMember] = try await supabase
             .from("family_members")
@@ -423,6 +476,17 @@ actor FamilyService {
             ownerName: response.ownerName,
             role: UserRole(joinedAs: response.role)
         )
+    }
+
+    /// What an invite is for, before anyone accepts it. A server without this route
+    /// answers 404 and joins nobody.
+    func previewInvite(_ source: InviteSource) async throws -> InvitePreview {
+        var body = ["accepts_viewer": "true"]
+        switch source {
+        case .link(let token): body["token"] = token
+        case .code(let code): body["code"] = code
+        }
+        return try await EdgeFunctionsClient.invoke("preview-invite", body: body)
     }
 
     /// Redeem a 6-digit pairing code (iPad / alternate-device setup).

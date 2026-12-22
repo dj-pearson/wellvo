@@ -79,6 +79,7 @@ struct ViewerSettingsView: View {
                 }
 
                 AlertEmailSection(viewModel: alertEmails)
+                WatchOverSection()
 
                 Section("About") {
                     HStack {

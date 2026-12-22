@@ -193,12 +193,14 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         case .callReceiver:
             handleCallReceiver(userInfo: userInfo)
         case .viewDetails:
+            Self.keepAlertTap(userInfo)
             // The action carries `.foreground`, so iOS is already opening the
             // app; make sure it lands on the dashboard rather than wherever the
             // owner last was. Previously this fell through to `.none` and the
             // button opened the app to a stale screen.
             NotificationCenter.default.post(name: AppDelegate.showDashboardRequested, object: nil)
         case .openApp:
+            Self.keepAlertTap(userInfo)
             // User tapped notification body — open app and confirm delivery
             // (skipped when the extension already confirmed it).
             if let requestId = userInfo["checkin_request_id"] as? String,
@@ -213,6 +215,12 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     }
 
     // MARK: - Private
+
+    /// For WatchOverPresenter, which opens the person the alert is about.
+    private nonisolated static func keepAlertTap(_ userInfo: [AnyHashable: Any]) {
+        guard let tap = AlertTap(userInfo: userInfo) else { return }
+        Task { @MainActor in AlertTapInbox.shared.pending = tap }
+    }
 
     private func registerNotificationCategories() {
         // Background: one tap on the Lock Screen checks in without opening the
