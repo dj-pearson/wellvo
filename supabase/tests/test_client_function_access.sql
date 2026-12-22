@@ -11,9 +11,9 @@ CREATE TEMP TABLE client_function (sig TEXT PRIMARY KEY, anon BOOLEAN NOT NULL, 
 INSERT INTO client_function VALUES
     ('export_user_data(uuid)',                        TRUE,  'iOS, Android'),
     ('delete_user_account(uuid)',                     TRUE,  'iOS, Android'),
-    ('has_apple_identity(uuid)',                      TRUE,  'iOS'),
+    ('has_apple_identity(uuid)',                      FALSE, 'iOS'),
     ('acknowledge_alert(uuid,boolean)',               TRUE,  'iOS'),
-    ('snooze_checkin_request(uuid,integer)',          TRUE,  'iOS'),
+    ('snooze_checkin_request(uuid,integer)',          FALSE, 'iOS'),
     ('transfer_family_ownership(uuid,uuid)',          TRUE,  'iOS'),
     ('family_mode_status(uuid)',                      FALSE, 'solo mode, family owner'),
     ('set_family_mode(uuid,text,time without time zone,text)', FALSE, 'solo mode, family owner'),
@@ -133,6 +133,18 @@ BEGIN
         VALUES (v_family, v_mum, 'missed_checkin', 'x', 'x') RETURNING id INTO v_alert;
     INSERT INTO auth.identities (user_id, provider, provider_id) VALUES (v_owner, 'apple', 'x');
 
+    -- Nobody signed in: no app RPC does anything. A snooze would put off an alert.
+    FOREACH v IN ARRAY ARRAY[
+        format('SELECT snooze_checkin_request(%L, 60)', v_request),
+        format('SELECT has_apple_identity(%L)', v_owner),
+        format('SELECT acknowledge_alert(%L, false)', v_alert),
+        format('SELECT export_user_data(%L)', v_mum),
+        format('SELECT delete_user_account(%L)', v_mum),
+        format('SELECT transfer_family_ownership(%L, %L)', v_family, v_friend)] LOOP
+        ASSERT pg_temp.run_as('anon', NULL, v) LIKE 'error %', 'anon: ' || v;
+    END LOOP;
+    ASSERT (SELECT snooze_count = 0 AND snoozed_until IS NULL FROM checkin_requests WHERE id = v_request), 'snoozed by nobody';
+
     v := pg_temp.run_as('authenticated', v_mum, format(
         'SELECT snooze_count FROM snooze_checkin_request(p_request_id => %L, p_minutes => 15)', v_request));
     ASSERT v = '1', 'snooze: ' || v;
@@ -225,6 +237,8 @@ END $$;
 -- A job whose role does not own the function keeps running after the migration.
 \set body `sed -n '/^DO \$\$/,/^END \$\$;/p' supabase/migrations/00068_server_only_functions.sql`
 CREATE TEMP TABLE migration AS SELECT :'body'::text AS body;
+CREATE FUNCTION public.top021_migrate(p TEXT) RETURNS TEXT LANGUAGE plpgsql AS $$ BEGIN EXECUTE p; RETURN NULL; END $$;
+REVOKE EXECUTE ON FUNCTION public.top021_migrate(TEXT) FROM PUBLIC, anon, authenticated;
 CREATE ROLE test_other_cron NOSUPERUSER;
 CREATE ROLE test_cron_owner NOSUPERUSER BYPASSRLS;
 DO $$
@@ -252,6 +266,23 @@ BEGIN
     END LOOP;
     UPDATE cron.job SET username = 'test_cron_owner';
     ASSERT pg_temp.differences() IS NULL, 'a new owner opens nothing: ' || pg_temp.differences();
+
+    -- The migration as an ordinary role that owns the functions, not a superuser.
+    -- It needs to see each job; one that belongs to another role stops it. A role
+    -- that bypasses row security sees them all.
+    ALTER ROLE test_cron_owner NOBYPASSRLS;
+    GRANT USAGE ON SCHEMA cron TO test_cron_owner;
+    GRANT SELECT ON cron.job TO test_cron_owner;
+    GRANT EXECUTE ON FUNCTION escalation_tick(), claim_next_blog_title() TO PUBLIC, authenticated;
+    UPDATE cron.job SET username = 'test_other_cron' WHERE jobname = 'check-stale-heartbeats';
+    v := pg_temp.run_as('test_cron_owner', NULL, format('SELECT public.top021_migrate(%L)', (SELECT body FROM migration)));
+    ASSERT v LIKE 'error P0001 test_cron_owner cannot see a cron job that runs check_stale_heartbeats()', 'hidden job: ' || COALESCE(v, 'not noticed');
+    ASSERT has_function_privilege('authenticated', 'escalation_tick()', 'EXECUTE'), 'refused whole';
+    UPDATE cron.job SET username = 'test_cron_owner';
+    v := pg_temp.run_as('test_cron_owner', NULL, format('SELECT public.top021_migrate(%L)', (SELECT body FROM migration)));
+    ASSERT v IS NULL AND pg_temp.differences() IS NULL, format('as the owner: %s %s', v, pg_temp.differences());
+    ALTER ROLE test_cron_owner BYPASSRLS;
+
     DELETE FROM dispatch_heartbeats;
     FOR j IN SELECT jobname, username, command FROM cron.job LOOP
         -- run_as reads a result, so the plain DELETE jobs need something to return.

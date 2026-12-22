@@ -5,6 +5,11 @@
 -- EXECUTE on each function below is limited to its owner, service_role and the
 -- role that owns its cron job. No function body, signature or schedule changes.
 --
+-- snooze_checkin_request and has_apple_identity now need a signed-in user, as
+-- 00043 and 00017 intended: both granted authenticated without taking away the
+-- default grant to everyone. Apps call both only while signed in. A snooze that is
+-- refused leaves escalation running.
+--
 -- HOW THE LIST WAS MADE
 -- Every function in public after migration 00066, with its callers in ios/,
 -- android/, website/ and edge-functions/, in RLS policies, column defaults, CHECK
@@ -12,8 +17,8 @@
 -- the 1.0.8 and 1.0.9 commits.
 --
 -- LEFT AS THEY WERE
---   * Called by an app: export_user_data, delete_user_account, has_apple_identity,
---     acknowledge_alert, snooze_checkin_request, transfer_family_ownership.
+--   * Called by an app, and refuse a caller who is not signed in: export_user_data,
+--     delete_user_account, acknowledge_alert, transfer_family_ownership.
 --   * For the signed-in owner (00065): family_mode_status, set_family_mode.
 --   * Used in RLS policies, which run them as the querying role: is_family_owner,
 --     is_family_member, user_family_ids, is_system_admin.
@@ -32,15 +37,16 @@
 -- supabase/tests/test_client_function_access.sql fails on any function that anon
 -- or authenticated can run and that is not on its list.
 --
--- BACKWARD-COMPATIBLE (CLAUDE.md, section A): no released app calls any of these.
+-- BACKWARD-COMPATIBLE (CLAUDE.md, section A): no released app calls any of the
+-- server's functions, and the two above keep working for a signed-in user.
 -- Safe to replay.
 
 BEGIN;
 
 DO $$
 DECLARE
-    v_functions CONSTANT TEXT[] := ARRAY[
-        -- Run by pg_cron, directly or through a run_ wrapper (00060).
+    -- Run by pg_cron, directly or through a run_ wrapper (00060).
+    v_jobs CONSTANT TEXT[] := ARRAY[
         'public.dispatch_scheduled_checkins()',
         'public.escalation_tick()',
         'public.expire_old_requests()',
@@ -53,17 +59,33 @@ DECLARE
         'public.check_stale_heartbeats()',
         'public.dispatch_caregiver_digests()',
         'public.cleanup_blog_post_revisions()',
-        'public.blog_detect_content_decay()',
-        -- Called by the edge server, as service_role.
+        'public.blog_detect_content_decay()'
+    ];
+    -- Called by the edge server, as service_role.
+    v_edge CONSTANT TEXT[] := ARRAY[
         'public.claim_next_blog_title()',
         'public.snapshot_blog_post_revision(uuid, uuid, text, uuid)'
     ];
     v_name TEXT;
     v_function REGPROCEDURE;
     v_role TEXT;
+    v_hides_jobs CONSTANT BOOLEAN := row_security_active('cron.job');
 BEGIN
-    FOREACH v_name IN ARRAY v_functions LOOP
+    FOREACH v_name IN ARRAY v_jobs || v_edge LOOP
         v_function := v_name::regprocedure;
+
+        -- Without superuser rights, row security hides other roles' jobs. A job this
+        -- role cannot see may run as one that is about to lose access, and it would
+        -- then stop with nothing here to say so.
+        IF v_hides_jobs AND v_name = ANY (v_jobs) AND NOT EXISTS (
+            SELECT 1 FROM cron.job j JOIN pg_proc p ON p.oid = v_function
+            WHERE j.command ~ ('\m(run_)?' || p.proname || '\s*\(')) THEN
+            RAISE EXCEPTION '% cannot see a cron job that runs %', current_user, v_function
+                USING HINT = format('As a superuser, look for it in cron.job. If another role has it, unschedule it as '
+                                    'that role. Then schedule it as %I, with the cron.schedule call in the migration '
+                                    'that added it, and apply this one again.', current_user);
+        END IF;
+
         EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon, authenticated', v_function);
         EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', v_function);
 
@@ -89,5 +111,9 @@ BEGIN
         END IF;
     END LOOP;
 END $$;
+
+-- anon by name too: Supabase grants it separately from PUBLIC.
+REVOKE EXECUTE ON FUNCTION snooze_checkin_request(UUID, INT), has_apple_identity(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION snooze_checkin_request(UUID, INT), has_apple_identity(UUID) TO authenticated, service_role;
 
 COMMIT;
