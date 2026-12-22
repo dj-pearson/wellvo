@@ -324,11 +324,17 @@ class ApiService @Inject constructor(
         return json.decodeFromString<InviteResponse>(responseBody)
     }
 
-    /** Redeem an invite link's token (invite-receiver, action "accept"). */
+    /**
+     * Redeem an invite link's token (invite-receiver, action "accept").
+     *
+     * `accepts_viewer`, here and below: this build opens the viewer home for a viewer
+     * invite. Without it the server refuses those and asks for an app update.
+     */
     suspend fun acceptInvite(token: String): JoinResponse {
         val responseBody = invokeFunction("invite-receiver", buildJsonObject {
             put("action", "accept")
             put("token", token)
+            put("accepts_viewer", true)
             put("timezone", java.time.ZoneId.systemDefault().id)
         })
         return json.decodeFromString<JoinResponse>(responseBody)
@@ -337,6 +343,7 @@ class ApiService @Inject constructor(
     suspend fun redeemCode(code: String): RedeemCodeResponse {
         val responseBody = invokeFunction("redeem-code", buildJsonObject {
             put("code", code)
+            put("accepts_viewer", true)
             put("timezone", java.time.ZoneId.systemDefault().id)
         })
         return json.decodeFromString<RedeemCodeResponse>(responseBody)
@@ -344,6 +351,7 @@ class ApiService @Inject constructor(
 
     suspend fun autoJoin(): AutoJoinResponse {
         val responseBody = invokeFunction("auto-join", buildJsonObject {
+            put("accepts_viewer", true)
             put("timezone", java.time.ZoneId.systemDefault().id)
         })
         return json.decodeFromString<AutoJoinResponse>(responseBody)

@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "../../shared/supabase.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 import { isValidTimezone } from "../../shared/validation.ts";
-import { LIMIT_REACHED_MESSAGE, redeemInvite } from "../../shared/join-family.ts";
+import { joinRefusal, limitReachedMessage, redeemInvite } from "../../shared/join-family.ts";
 
 /**
  * Auto-join: matches an authenticated user's phone number to a pending invite.
@@ -23,10 +23,12 @@ export async function handleAutoJoin(
     );
   }
 
-  // Optional device timezone (additive field; shipped builds send no body).
+  // Optional fields; shipped builds send no body, or the timezone alone.
   let timezone: string | null = null;
+  let client: { accepts_viewer?: unknown } = {};
   try {
     const body = await req.json();
+    client = body ?? {};
     if (typeof body?.timezone === "string" && isValidTimezone(body.timezone)) {
       timezone = body.timezone;
     }
@@ -56,13 +58,14 @@ export async function handleAutoJoin(
     );
   }
 
-  return tryMatchPhone(userPhone, auth.userId, timezone);
+  return tryMatchPhone(userPhone, auth.userId, timezone, client);
 }
 
 async function tryMatchPhone(
   phone: string,
   userId: string,
   timezone: string | null,
+  client: { accepts_viewer?: unknown },
 ): Promise<Response> {
   // Normalize to digits-only for comparison
   const normalized = phone.replace(/[^\d]/g, "");
@@ -91,13 +94,21 @@ async function tryMatchPhone(
   }
 
   // Match by normalized phone
-  const invite = invites.find((inv: { phone: string | null }) => {
+  const matching = invites.filter((inv: { phone: string | null }) => {
     const invPhone = (inv.phone ?? "").replace(/[^\d]/g, "");
     if (!invPhone) return false;
     return variants.some(
       (v) => v === invPhone || v === invPhone.replace(/^1/, ""),
     );
   });
+
+  // One this app cannot take stays open for when it can.
+  const invite = matching.find((inv: { role: string }) => !joinRefusal(inv.role, client));
+
+  if (!invite && matching.length > 0) {
+    const { error, reason } = joinRefusal(matching[0].role, client)!;
+    return json({ matched: false, reason, message: error });
+  }
 
   if (!invite) {
     return new Response(
@@ -125,7 +136,7 @@ async function tryMatchPhone(
         role: result.role,
       });
     case "limit_reached":
-      return json({ matched: false, reason: "limit_reached", message: LIMIT_REACHED_MESSAGE });
+      return json({ matched: false, reason: "limit_reached", message: limitReachedMessage(invite.role) });
     case "invalid":
       // Redeemed or expired between the lookup and the join.
       return json({ matched: false, reason: "no_matching_invite" });

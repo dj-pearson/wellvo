@@ -32,6 +32,23 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertNil(token(from: "https://dailyok.net/invite"))
     }
 
+    func testViewerInviteLinkOpensLikeAnyOther() {
+        XCTAssertEqual(token(from: "https://dailyok.net/invite/\(sampleToken)?code=123456&for=alerts"), sampleToken)
+    }
+
+    /// Everyone who joined used to land on the check-in screen, so a friend invited to
+    /// get alerts was asked to check in.
+    func testJoiningOpensTheHomeForTheRoleTheServerNames() throws {
+        XCTAssertEqual(UserRole(joinedAs: "viewer"), .viewer)
+        XCTAssertEqual(UserRole(joinedAs: "receiver"), .receiver)
+        XCTAssertEqual(UserRole(joinedAs: "owner"), .owner)
+        XCTAssertEqual(UserRole(joinedAs: nil), .receiver)
+
+        let answer = Data(#"{"success":true,"role":"viewer","checkin_time":null,"owner_name":"Sam"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(JoinDetailsResponse.self, from: answer).role, "viewer")
+        XCTAssertEqual(try JSONDecoder().decode(RedeemCodeResponse.self, from: answer).role, "viewer")
+    }
+
     func testCheckinTimeFromServerDisplaysAsTime() {
         // The server returns Postgres TIME ("08:30:00"); the screens used to
         // parse only "HH:mm" and showed the raw string.

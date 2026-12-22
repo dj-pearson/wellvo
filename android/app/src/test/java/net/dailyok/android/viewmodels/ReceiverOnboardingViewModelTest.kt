@@ -23,14 +23,15 @@ import org.robolectric.annotation.Config
 class ReceiverOnboardingViewModelTest {
 
     private val token = "0123456789abcdef".repeat(4)
-    private val membership =
-        """[{"id":"m1","family_id":"f1","user_id":"receiver-1","role":"receiver","status":"active","created_at":"2026-01-01T00:00:00Z"}]"""
+    private var role = "receiver"
+    private val membership get() =
+        """[{"id":"m1","family_id":"f1","user_id":"receiver-1","role":"$role","status":"active","created_at":"2026-01-01T00:00:00Z"}]"""
 
     private var member = false
     private var inviteStatus = 400
     private val backend = FakeBackend { call ->
         when (call.function) {
-            "invite-receiver" -> json("""{"success":true,"family_id":"f1","role":"receiver","owner_name":"Sam"}""".takeIf { inviteStatus == 200 }
+            "invite-receiver" -> json("""{"success":true,"family_id":"f1","role":"$role","owner_name":"Sam"}""".takeIf { inviteStatus == 200 }
                 ?: """{"error":"This invite link is invalid or has expired"}""", inviteStatus)
             "family_members" -> json(if (member) membership else "[]")
             else -> json("[]")
@@ -63,6 +64,31 @@ class ReceiverOnboardingViewModelTest {
     fun `an expired invite is a failure for someone with no family`() {
         viewModel.acceptInvite(token)
         assertTrue(settled().joinFailed)
+    }
+
+    /** By the link, or already joined by phone number (no token). */
+    @Test
+    fun `someone invited to get alerts is not told to check in`() {
+        role = "viewer"
+        inviteStatus = 200
+        member = true
+        viewModel.acceptInvite(token)
+        assertTrue(settled().isViewer)
+    }
+
+    @Test
+    fun `after a phone number match the membership says who gets alerts`() {
+        member = true
+        for (joinedAs in listOf("viewer", "receiver")) {
+            role = joinedAs
+            val matched = main.own(ReceiverOnboardingViewModel(backend.client, FamilyService(backend.client, ApiService(backend.client))))
+            val before = backend.callsTo("family_members").size
+            matched.loadReceiverSettings()
+            runBlocking {
+                withTimeout(10_000) { matched.uiState.first { !it.isLoading && backend.callsTo("family_members").size > before } }
+            }
+            assertEquals(joinedAs, joinedAs == "viewer", matched.uiState.value.isViewer)
+        }
     }
 
     @Test

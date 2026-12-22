@@ -1,4 +1,4 @@
-/** Helpers for the receiver invite page (pages/Invite.tsx). */
+/** Helpers for the invite page (pages/Invite.tsx). */
 
 const TOKEN_RE = /^[0-9a-f]{16,128}$/i
 const CODE_RE = /^\d{6}$/
@@ -15,12 +15,14 @@ export function detectPlatform(userAgent: string): Platform {
   return 'other'
 }
 
-export function readInvite(pathToken: string | undefined, search: string): { token: string | null; code: string | null } {
+export function readInvite(pathToken: string | undefined, search: string): { token: string | null; code: string | null; forAlerts: boolean } {
   const params = new URLSearchParams(search)
   const rawToken = pathToken ?? params.get('token') ?? ''
   const rawCode = params.get('code') ?? ''
   return {
     token: TOKEN_RE.test(rawToken) ? rawToken : null,
     code: CODE_RE.test(rawCode) ? rawCode : null,
+    // Someone who is alerted when a check-in is missed, and doesn't check in.
+    forAlerts: params.get('for') === 'alerts',
   }
 }
