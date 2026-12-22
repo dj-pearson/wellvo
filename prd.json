@@ -5748,8 +5748,8 @@
         "CHANGELOG entries are taken from git history since the 1.0.8 build, not memory"
       ],
       "priority": 205,
-      "passes": false,
-      "notes": "OPEN. iOS + docs. Submission itself is the operator's."
+      "passes": true,
+      "notes": "DONE 2026-12-22 (wave 8). iOS Tests run 50983938061 success. Submission is the operator's: issue #297, steps in docs/release/ios-1.0.9.md. Don't submit TestFlight build 172."
     },
     {
       "id": "TOP-019",
