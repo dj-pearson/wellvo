@@ -229,9 +229,10 @@ final class ReceiverViewModel: ObservableObject {
             queuedAt: offlineService.latestUnsyncedCheckInToday(familyId: family.id, receiverId: session.user.id),
             requests: requests
         )
-        if hasCheckedInToday {
+        if hasCheckedInToday, requests != nil {
             // Answered here, on the widget, the watch or Siri: clear the
-            // "please check in" banners still sitting on the Lock Screen.
+            // "please check in" banners still sitting on the Lock Screen. Not when
+            // the requests couldn't be read: one may be for a later window.
             await ReceiverCheckInAftermath.removeDeliveredCheckInRequests()
         }
         // Keep the Undo affordance alive across reloads/foregrounds within the
@@ -554,6 +555,22 @@ final class ReceiverViewModel: ObservableObject {
         return best?.time
     }
 
+    /// The window an answer given now is for. An open request from today names it,
+    /// as when answering from the notification: the closest window could be the
+    /// next one, and the server would then never ask for that one.
+    nonisolated static func answeredSlotKey(
+        settings: ReceiverSettings?,
+        openRequest: CheckInRequest?,
+        now: Date = Date()
+    ) -> String? {
+        let calendar = Calendar.forTimezone(settings?.timezone)
+        if let openRequest, let slotKey = openRequest.slotKey,
+           calendar.isDate(openRequest.createdAt, inSameDayAs: now) {
+            return slotKey
+        }
+        return settings.flatMap { currentSlotKey(for: $0, now: now, calendar: calendar) }
+    }
+
     /// If `date` falls inside the receiver's quiet hours, defer it to the end of
     /// quiet hours so a reminder isn't scheduled during a do-not-disturb window.
     nonisolated private static func deferPastQuietHours(
@@ -695,7 +712,7 @@ final class ReceiverViewModel: ObservableObject {
         // Tag the check-in with the window it satisfies so a receiver with
         // multiple windows/day (US-IOS048) doesn't collapse to one row. nil for
         // single-window receivers preserves legacy one-per-day dedup.
-        let slotKey = receiverSettings.flatMap { Self.currentSlotKey(for: $0, calendar: .forTimezone($0.timezone)) }
+        let slotKey = Self.answeredSlotKey(settings: receiverSettings, openRequest: openRequest)
 
         do {
             let checkIn = try await offlineService.performCheckIn(
@@ -761,7 +778,7 @@ final class ReceiverViewModel: ObservableObject {
                 urgentState = .notSent(kind, deps.isOnline() ? .failed : .offline)
                 return
             }
-            let slotKey = receiverSettings.flatMap { Self.currentSlotKey(for: $0, calendar: .forTimezone($0.timezone)) }
+            let slotKey = Self.answeredSlotKey(settings: receiverSettings, openRequest: openRequest)
             let result = try await deps.send(target, kind, slotKey)
 
             guard result.alerted == true else {

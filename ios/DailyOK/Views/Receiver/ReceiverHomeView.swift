@@ -281,6 +281,10 @@ struct ReceiverHomeView: View {
         .onReceive(NotificationCenter.default.publisher(for: ReceiverCheckInAftermath.didCheckIn)) { _ in
             Task { await viewModel.loadStatus() }
         }
+        // The next window, or the family asking, while this screen says "all set".
+        .onReceive(NotificationCenter.default.publisher(for: ReceiverCheckInAftermath.didReceiveRequest)) { _ in
+            Task { await viewModel.loadStatus() }
+        }
         // A check-in tapped on the Apple Watch should immediately flip the phone
         // to "all set" rather than keep prompting (US-IOS082).
         .onReceive(NotificationCenter.default.publisher(for: PhoneWatchSync.didReceiveWatchCheckIn)) { _ in
