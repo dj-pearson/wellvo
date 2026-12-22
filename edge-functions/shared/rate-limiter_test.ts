@@ -29,7 +29,7 @@ function allowedOutOf(n: number, check: () => { allowed: boolean }): number {
   return allowed;
 }
 
-for (const route of ["/send-checkin-notification", "/escalation-tick", "/send-digest"]) {
+for (const route of ["/send-checkin-notification", "/escalation-tick", "/send-digest", "/invite-nudge"]) {
   Deno.test(`500 pg_cron calls to ${route} in one minute all pass`, () => {
     atFixedTime(() => {
       assertEquals(allowedOutOf(500, () => checkServiceRoleRateLimit(route)), 500);
