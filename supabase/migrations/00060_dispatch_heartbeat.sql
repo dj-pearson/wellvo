@@ -36,6 +36,18 @@ BEGIN
                                 '10 minutes: a window due in between is still caught up.',
                                 v_job.username, v_job.jobname);
     END IF;
+    -- Without superuser rights, row security hides other roles' jobs. Both jobs
+    -- exist since 00003, so one this role cannot see may be running elsewhere.
+    IF row_security_active('cron.job') AND (
+        SELECT COUNT(*) FROM cron.job j
+        WHERE j.jobname IN ('dispatch-scheduled-checkins', 'escalation-tick')) < 2
+    THEN
+        RAISE EXCEPTION '% cannot see both cron jobs, dispatch-scheduled-checkins and escalation-tick', current_user
+            USING HINT = format('As a superuser, look for them in cron.job. If another role has one, unschedule it as '
+                                'that role. Then, as %I, run SELECT cron.schedule(''dispatch-scheduled-checkins'', '
+                                '''* * * * *'', ''SELECT dispatch_scheduled_checkins()''), cron.schedule(''escalation-tick'', '
+                                '''* * * * *'', ''SELECT escalation_tick()''); and apply this migration again.', current_user);
+    END IF;
 END $$;
 
 CREATE TABLE IF NOT EXISTS dispatch_heartbeats (

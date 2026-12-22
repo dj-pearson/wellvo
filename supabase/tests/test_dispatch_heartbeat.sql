@@ -268,3 +268,35 @@ BEGIN
     END LOOP;
     ASSERT has_function_privilege('service_role', 'dispatch_health()', 'EXECUTE'), 'the edge function can read it';
 END $$;
+
+-- The migration's first block refuses to add a second copy of a job that another
+-- role runs, also when row security hides that job from it.
+\set guard `sed -n '/^DO \$\$/,/^END \$\$;/p' supabase/migrations/00060_dispatch_heartbeat.sql`
+CREATE TEMP TABLE guard AS SELECT :'guard'::text AS body;
+CREATE ROLE test_migrator;
+GRANT USAGE ON SCHEMA cron TO test_migrator;
+GRANT SELECT ON cron.job, guard TO test_migrator;
+CREATE FUNCTION pg_temp.guard_says() RETURNS TEXT LANGUAGE plpgsql AS $$
+BEGIN
+    EXECUTE (SELECT body FROM guard);
+    RETURN 'ok';
+EXCEPTION WHEN raise_exception THEN RETURN SQLERRM;
+END $$;
+DO $$
+BEGIN
+    ASSERT (SELECT body FROM guard) LIKE 'DO %END %;', 'guard not found in the migration';
+    ASSERT pg_temp.guard_says() = 'ok', 'a replay by the owner: ' || pg_temp.guard_says();
+
+    SET LOCAL ROLE test_migrator;
+    ASSERT pg_temp.guard_says() LIKE 'test_migrator cannot see both cron jobs%', 'hidden: ' || pg_temp.guard_says();
+    RESET ROLE;
+    UPDATE cron.job SET username = 'test_migrator' WHERE jobname = 'dispatch-scheduled-checkins';
+    ASSERT pg_temp.guard_says() LIKE 'cron job dispatch-scheduled-checkins belongs to role test_migrator%', 'visible: ' || pg_temp.guard_says();
+    SET LOCAL ROLE test_migrator;
+    ASSERT pg_temp.guard_says() LIKE 'test_migrator cannot see both cron jobs%', 'one hidden: ' || pg_temp.guard_says();
+    RESET ROLE;
+    UPDATE cron.job SET username = 'test_migrator' WHERE jobname = 'escalation-tick';
+    SET LOCAL ROLE test_migrator;
+    ASSERT pg_temp.guard_says() = 'ok', 'owns both: ' || pg_temp.guard_says();
+    RESET ROLE;
+END $$;

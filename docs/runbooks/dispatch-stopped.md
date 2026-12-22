@@ -63,8 +63,11 @@ ORDER BY d.start_time DESC LIMIT 10;
 - **Runs succeed but there is no new heartbeat**: the job's `command` should be
   `SELECT run_dispatch_scheduled_checkins()` or `SELECT run_escalation_tick()`.
   If it is, look for `heartbeat not recorded` in the Postgres log.
-- **A job is missing or `active` is false**: it was unscheduled. The
-  `cron.schedule` calls at the end of `00060_dispatch_heartbeat.sql` restore it.
+- **A job is missing**: it was unscheduled. The `cron.schedule` calls at the end
+  of `00060_dispatch_heartbeat.sql` restore it, run as the role that owns the
+  other jobs.
+- **`active` is false**: it was switched off. `cron.schedule` alone keeps it off;
+  first run `SELECT cron.unschedule('<jobname>');`, then the same call.
 - **No runs at all**: pg_cron itself is not running. Check that
   `SHOW shared_preload_libraries` contains `pg_cron`, then restart Postgres.
 - **The same job twice, under two roles**: both run every minute. Unschedule the

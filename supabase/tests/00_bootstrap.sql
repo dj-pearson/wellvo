@@ -39,13 +39,16 @@ CREATE FUNCTION auth.role() RETURNS TEXT LANGUAGE sql STABLE AS
 $$ SELECT COALESCE(NULLIF(current_setting('request.jwt.claim.role', TRUE), ''), current_user::text) $$;
 
 -- pg_cron: records jobs, never runs them. Tests call the functions directly.
--- As in the real one, a job belongs to a role and its name is unique per role.
+-- As in the real one, a job belongs to a role, its name is unique per role, and
+-- only superusers see the jobs of others.
 CREATE SCHEMA cron;
 CREATE TABLE cron.job (
     jobid BIGSERIAL PRIMARY KEY, jobname TEXT, schedule TEXT, command TEXT,
     active BOOLEAN DEFAULT TRUE, username TEXT NOT NULL DEFAULT current_user,
     UNIQUE (jobname, username)
 );
+ALTER TABLE cron.job ENABLE ROW LEVEL SECURITY;
+CREATE POLICY cron_job_policy ON cron.job USING (username = current_user);
 CREATE FUNCTION cron.schedule(p_name TEXT, p_schedule TEXT, p_command TEXT) RETURNS BIGINT
 LANGUAGE sql AS $$
     INSERT INTO cron.job (jobname, schedule, command) VALUES (p_name, p_schedule, p_command)
