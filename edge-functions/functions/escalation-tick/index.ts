@@ -76,6 +76,15 @@ function lookupFailedResponse(step: number, userId?: string): Response {
   return resendResponse(step, "Could not look up recipients");
 }
 
+/**
+ * A missing request alone does not say so: before migration 00069, requests also
+ * went with the account of whoever had started them. In doubt, the alert goes out.
+ */
+async function accountIsGone(userId: string): Promise<boolean> {
+  const { data, error } = await supabaseAdmin.from("users").select("id").eq("id", userId).maybeSingle();
+  return !data && !lookupFailed(error);
+}
+
 interface EscalationRequest {
   request_id?: string;
   receiver_id: string;
@@ -187,15 +196,16 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
 
   // pg_cron advanced this step and POSTed here; the receiver may have checked
   // in during that gap. Alerting now would tell the owner someone missed a
-  // check-in they had just made. A request that no longer exists went with the
-  // account of the person it was for, and nobody missed anything (TOP-026).
+  // check-in they had just made. Nor did someone whose account is gone miss
+  // anything (TOP-026).
   if (request_id && escalation_step != null) {
     const { data: current, error: currentError } = await supabaseAdmin
       .from("checkin_requests")
       .select("status")
       .eq("id", request_id)
       .maybeSingle();
-    if (!lookupFailed(currentError) && current?.status !== "pending") {
+    const answered = current != null && current.status !== "pending";
+    if (answered || (!current && !lookupFailed(currentError) && await accountIsGone(receiver_id))) {
       return new Response(
         JSON.stringify({ success: true, skipped: "request_not_pending", escalation_step }),
         { headers: { "Content-Type": "application/json" } }

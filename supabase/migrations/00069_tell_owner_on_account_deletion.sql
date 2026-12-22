@@ -162,7 +162,12 @@ BEGIN
         WHERE COALESCE(last_attempt_at, created_at)
               < NOW() - GREATEST(INTERVAL '4 minutes', (NOW() - created_at) / 4)
     LOOP
-        PERFORM post_dispatch('/member-left', jsonb_build_object('notice_id', v_notice));
+        BEGIN
+            PERFORM post_dispatch('/member-left', jsonb_build_object('notice_id', v_notice));
+        EXCEPTION WHEN OTHERS THEN
+            -- Uncaught, it would also undo the DELETE above, and keep names for longer.
+            RAISE WARNING 'departure notice % not sent yet (%): %', v_notice, SQLSTATE, SQLERRM;
+        END;
     END LOOP;
 END;
 $$;

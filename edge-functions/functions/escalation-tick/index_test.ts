@@ -278,7 +278,7 @@ Deno.test("nobody is alerted about someone whose account is gone", async () => {
   const list = viewers(["viewer-1"]);
   for (const step of [1, 2, 3]) {
     for (const none of [ok([]), noRow]) {
-      const result = await run(step, (t, url) => t === "checkin_requests" ? none : list(t, url));
+      const result = await run(step, (t, url) => t === "checkin_requests" || t === "users" ? none : list(t, url));
       assertEquals(result, { status: 200, texts: 0 });
       assertEquals(writes, []);
     }
@@ -287,4 +287,10 @@ Deno.test("nobody is alerted about someone whose account is gone", async () => {
 
 Deno.test("a request that could not be read is no reason to stay quiet", async () => {
   assertEquals(await run(2, (t) => t === "checkin_requests" ? down : undefined), { status: 200, texts: 1 });
+});
+
+// A former owner's deletion takes others' requests along until migration 00069 runs.
+Deno.test("a request that vanished does not silence the alert while the person is still here", async () => {
+  const gone = (t: string) => t === "checkin_requests" ? noRow : undefined;
+  assertEquals(await run(2, gone), { status: 200, texts: 1 });
 });

@@ -201,6 +201,21 @@ BEGIN
     ASSERT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'retry-departure-notices');
 END $$;
 
+-- The job itself without a dispatcher: the name still goes after 3 days.
+DO $$
+DECLARE v_family UUID := pg_temp.family(pg_temp.person('Sam')); v_old UUID; v_due UUID;
+BEGIN
+    INSERT INTO departure_notices (family_id, name, role, created_at) VALUES (v_family, 'Old', 'viewer', NOW() - INTERVAL '73 hours')
+        RETURNING id INTO v_old;
+    INSERT INTO departure_notices (family_id, name, role, created_at) VALUES (v_family, 'Due', 'viewer', NOW() - INTERVAL '1 hour')
+        RETURNING id INTO v_due;
+    ALTER FUNCTION post_dispatch(TEXT, JSONB) RENAME TO post_dispatch_away;
+    PERFORM retry_departure_notices();
+    ALTER FUNCTION post_dispatch_away(TEXT, JSONB) RENAME TO post_dispatch;
+    ASSERT NOT EXISTS (SELECT 1 FROM departure_notices WHERE id = v_old), 'the name outlived its 3 days';
+    ASSERT EXISTS (SELECT 1 FROM departure_notices WHERE id = v_due), 'still due';
+END $$;
+
 -- No app can read who left, or send a notice.
 DO $$
 DECLARE r TEXT;
