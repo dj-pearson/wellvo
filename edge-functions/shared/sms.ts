@@ -29,7 +29,12 @@ export interface SMSResult {
   error?: string;
   /** Sending the same text again would fail the same way. */
   final?: boolean;
+  /** Twilio's own error code, when it gave one. */
+  code?: number;
 }
+
+/** The recipient replied STOP. */
+export const TWILIO_OPTED_OUT = 21610;
 
 /**
  * Twilio codes (https://www.twilio.com/docs/api/errors) that name this number or
@@ -41,7 +46,7 @@ const FINAL_TWILIO_CODES = new Set([
   21217, // not a valid phone number
   21265, // 'To' is a short code
   21408, // region not enabled on the account
-  21610, // the recipient opted out
+  TWILIO_OPTED_OUT,
   21612, // no route from our sender to this number
   21614, // not a mobile number
   21635, // a landline
@@ -91,6 +96,7 @@ export async function sendSMS(to: string, body: string): Promise<SMSResult> {
       success: false,
       error: result.message || `HTTP ${response.status}`,
       final: FINAL_TWILIO_CODES.has(result.code),
+      code: result.code,
     };
   } catch (error) {
     return {

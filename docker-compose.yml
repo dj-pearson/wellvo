@@ -36,6 +36,8 @@ services:
       - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
       - TWILIO_FROM_NUMBER=${TWILIO_FROM_NUMBER}
       - TWILIO_MESSAGING_SERVICE_SID=${TWILIO_MESSAGING_SERVICE_SID}
+      # One setup reminder text to an invited receiver. Read coolify/README-DEPLOYMENT.md before turning it on
+      - INVITE_REMINDER_SMS_ENABLED=${INVITE_REMINDER_SMS_ENABLED:-false}
       # Alert and setup emails; off until all three are set. See coolify/README-DEPLOYMENT.md
       - RESEND_API_KEY=${RESEND_API_KEY:-}
       - EMAIL_FROM=${EMAIL_FROM:-}

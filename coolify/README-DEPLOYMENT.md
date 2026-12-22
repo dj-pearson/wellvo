@@ -116,6 +116,18 @@ Leave click and open tracking off for the domain: click tracking rewrites the li
 People who use Apple's Hide My Email get nothing until the sending domain is also registered at
 Apple: Developer portal > Services > Sign in with Apple for Email Communication.
 
+#### Setup reminders
+
+Migration `00063_invite_nudges.sql` reminds an owner 24 and 72 hours after an invite nobody used,
+by push and, when email is on, by email. Nothing needs to be set for that.
+
+`INVITE_REMINDER_SMS_ENABLED=true` also sends the invited person one text after 48 hours. It is off by
+default, because that person has not agreed to texts from us. Turn it on only when all three hold:
+
+- the Twilio A2P 10DLC campaign covers a setup reminder to an invited person;
+- `website/src/pages/Privacy.tsx` says so. It now says that escalation alerts are the only texts we send;
+- someone has decided that the owner's invite is enough consent for this text.
+
 ### 4. Configure Cloudflare DNS
 
 | Record | Type  | Value                |
