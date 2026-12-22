@@ -182,6 +182,33 @@ BEGIN
     PERFORM pg_temp.eq('revoked', pg_temp.state(f), 'grace_period family 3 0');
 END $$;
 
+-- Apple renews up to a day early. An app that has not seen the renewal then sends the
+-- period before it, and its write shortens the family row. The renewal must still count.
+DO $$
+DECLARE f UUID; v_status TEXT;
+BEGIN
+    FOREACH v_status IN ARRAY ARRAY['active', 'grace_period', 'cancelled', 'expired'] LOOP
+        f := pg_temp.family('active', 0.5);
+        PERFORM pg_temp.eq('early renewal', pg_temp.notify(f, 'DID_RENEW', 0.5, 30.5, p_signed => -0.1), 'applied');
+        UPDATE families SET subscription_expires_at = pg_temp.day(0.5) WHERE id = f;
+        -- 9 days later.
+        UPDATE families SET subscription_expires_at = pg_temp.day(-8.5), subscription_status = v_status::subscription_status WHERE id = f;
+        UPDATE app_store_transactions SET ends_at = pg_temp.day(22) WHERE original_transaction_id = f::text;
+        PERFORM enforce_subscription_grace_period();
+        PERFORM pg_temp.eq('paid, was ' || v_status, pg_temp.state(f) || ' ' || pg_temp.receivers(f) || ' ' || pg_temp.dispatched(f),
+            CASE v_status WHEN 'cancelled' THEN 'cancelled' ELSE 'active' END || ' family 3 22 on on 2');
+
+        -- Refunded, or only an add-on left: nothing holds the family up.
+        UPDATE families SET subscription_expires_at = pg_temp.day(-8.5) WHERE id = f;
+        UPDATE app_store_transactions SET ends_at = pg_temp.day(-8.5) WHERE original_transaction_id = f::text;
+        PERFORM record_app_store_transaction((SELECT owner_id FROM families WHERE id = f), 'extra' || f, 'a',
+            'net.wellvo.addon.receiver', 'Production', NOW(), NOW(), pg_temp.day(22));
+        PERFORM enforce_subscription_grace_period();
+        PERFORM enforce_subscription_grace_period();
+        PERFORM pg_temp.eq('not paid', pg_temp.state(f) || ' ' || pg_temp.dispatched(f), 'expired family 3 -9 0');
+    END LOOP;
+END $$;
+
 -- A failed renewal: Apple's grace period can outlast our 7 days.
 DO $$
 DECLARE f UUID := pg_temp.family('active', -8);

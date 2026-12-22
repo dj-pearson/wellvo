@@ -16,8 +16,9 @@
 --     'active', by any route, turns on exactly the marked receivers.
 --   * app_store_transactions.grace_until: end of Apple's billing grace period, which
 --     can outlast our 7 days. The nightly job waits for it.
---   * enforce_subscription_grace_period(): marks the receivers it turns off, and
---     moves 'cancelled' families into the normal grace path.
+--   * enforce_subscription_grace_period(): marks the receivers it turns off, moves
+--     'cancelled' families into the normal grace path, and first checks the recorded
+--     purchases for a later paid period.
 --   * subscription_allows_checkins(): used by dispatch_scheduled_checkins(), whose
 --     body is otherwise 00056's.
 --
@@ -104,6 +105,24 @@ ALTER TABLE app_store_transactions ADD COLUMN IF NOT EXISTS grace_until TIMESTAM
 CREATE OR REPLACE FUNCTION enforce_subscription_grace_period()
 RETURNS void AS $$
 BEGIN
+    -- The family row can hold an older period than the one Apple told us about: an
+    -- app that has not seen the renewal yet sends the current period, and writes it
+    -- over the new one. Before treating a family as lapsed, take the latest period
+    -- recorded for its owner. Refunded ones are in the past, so they do not count.
+    UPDATE families f
+    SET subscription_expires_at = paid.ends_at,
+        subscription_status = CASE f.subscription_status
+            WHEN 'cancelled' THEN 'cancelled'::subscription_status ELSE 'active' END
+    FROM (
+        SELECT user_id, MAX(ends_at) AS ends_at
+        FROM app_store_transactions
+        WHERE product_id NOT LIKE '%.addon.%'
+        GROUP BY user_id
+    ) paid
+    WHERE paid.user_id = f.owner_id
+      AND paid.ends_at > NOW()
+      AND f.subscription_expires_at < NOW();
+
     -- 7 days past the end of the paid period. 'cancelled' is here as well as below
     -- so that one cancelled long ago does not get a grace period now.
     UPDATE families f
