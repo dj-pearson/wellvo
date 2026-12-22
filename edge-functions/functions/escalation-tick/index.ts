@@ -394,7 +394,9 @@ async function runStep(
     reached: alreadyReached + sent.reached,
     unreachedRetryable: sent.unreachedRetryable,
     settingsFailed: sms.failed,
-    ownerReached: ownerWasReached(prior),
+    // In a solo family the owner is who missed it. A step 2 sent before this code was
+    // deployed went to them, and does not mean that anyone else knows.
+    ownerReached: !solo && ownerWasReached(prior),
   });
 
   let resend = decision.resend;

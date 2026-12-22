@@ -326,7 +326,9 @@ END;
 $$;
 
 -- p_checkin_time and p_timezone are for 'solo'. Left out, they keep what is stored,
--- or start at 08:00 in the zone of the user's phone. Returns family_mode_status().
+-- or start at 08:00 in the zone of the user's phone. Switching to 'solo' turns
+-- alerts on, and with a time given it means every day at that time.
+-- Returns family_mode_status().
 CREATE OR REPLACE FUNCTION set_family_mode(
     p_family_id UUID,
     p_mode TEXT,
@@ -392,11 +394,23 @@ BEGIN
 
     INSERT INTO receiver_settings (family_member_id, checkin_time, timezone)
     VALUES (v_member_id, COALESCE(p_checkin_time, '08:00'), COALESCE(v_tz, 'America/New_York'))
-    ON CONFLICT (family_member_id) DO UPDATE
-        SET checkin_time = COALESCE(p_checkin_time, receiver_settings.checkin_time),
-            timezone = COALESCE(v_tz, receiver_settings.timezone),
-            is_active = receiver_settings.is_active OR v_starting,
-            schedule_paused = receiver_settings.schedule_paused AND NOT v_starting;
+    ON CONFLICT (family_member_id) DO NOTHING;
+    -- Always an UPDATE for the timezone: on INSERT, 00052's trigger takes New York
+    -- for the column default and replaces it, also when the caller asked for it.
+    UPDATE receiver_settings
+    SET checkin_time = COALESCE(p_checkin_time, checkin_time),
+        timezone = COALESCE(v_tz, timezone),
+        is_active = is_active OR v_starting,
+        schedule_paused = schedule_paused AND NOT v_starting,
+        -- The row may be from when someone else owned the family and this person
+        -- was its receiver. Their schedule would hide the time chosen now, and
+        -- their alerts switch would leave the friends out.
+        escalation_enabled = escalation_enabled OR v_starting,
+        receiver_mode = CASE WHEN v_starting THEN 'standard' ELSE receiver_mode END,
+        schedule_type = CASE WHEN v_starting AND p_checkin_time IS NOT NULL THEN 'daily' ELSE schedule_type END,
+        quiet_hours_start = CASE WHEN v_starting AND p_checkin_time IS NOT NULL THEN NULL ELSE quiet_hours_start END,
+        quiet_hours_end = CASE WHEN v_starting AND p_checkin_time IS NOT NULL THEN NULL ELSE quiet_hours_end END
+    WHERE family_member_id = v_member_id;
 
     UPDATE families SET mode = 'solo' WHERE id = p_family_id AND mode <> 'solo';
     RETURN family_mode_status(p_family_id);

@@ -282,6 +282,14 @@ Deno.test("friends who could not be reached are retried before the user hears ab
   assertMatch(step3.pushes[0].body, /couldn't reach any of your friends/);
 });
 
+Deno.test("an owner alert that went to the solo user themselves does not count as someone knowing", async () => {
+  const r = await tick({
+    mode: "solo", devices: { [OWNER]: ["own-phone"] },
+    prior: [{ id: "row-1", user_id: OWNER, type: "owner_alert", status: "sent" }],
+  }, 3);
+  assertEquals(r.pushes.map((p) => [p.device, p.title]), [["own-phone", "Nobody was alerted"]]);
+});
+
 Deno.test("an unreadable family still alerts the friends, not the person who missed it", async () => {
   const r = await tick({ mode: "down", viewers: ["friend"], devices: { [OWNER]: ["own-phone"], friend: ["phone"] } }, 2);
   assertEquals([r.status, r.devices], [200, ["phone"]]);

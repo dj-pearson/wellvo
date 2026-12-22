@@ -145,6 +145,46 @@ BEGIN
     ASSERT (SELECT timezone FROM receiver_settings WHERE id = rs.id) = 'Asia/Tokyo', 'not in family mode';
 END $$;
 
+-- The time and zone asked for are what is stored, whatever was there before.
+DO $$
+DECLARE
+    v_owner UUID := pg_temp.person(); v_family UUID := pg_temp.family(v_owner); v JSONB; rs receiver_settings;
+    v_member UUID := (SELECT id FROM family_members WHERE user_id = v_owner);
+BEGIN
+    UPDATE users SET timezone = 'Europe/London' WHERE id = v_owner;
+    v := pg_temp.set_mode(v_owner, v_family, 'solo', '09:00', 'America/New_York');
+    SELECT * INTO rs FROM receiver_settings WHERE family_member_id = v_member;
+    ASSERT rs.timezone = 'America/New_York', 'New York is not the default when it was asked for: ' || rs.timezone;
+
+    -- Left from when this person was somebody's receiver: Mondays only, quiet at
+    -- nine, alerts off.
+    v := pg_temp.set_mode(v_owner, v_family, 'family');
+    UPDATE receiver_settings SET schedule_type = 'custom', custom_schedule = '{"mon": "10:00"}', receiver_mode = 'kid',
+        escalation_enabled = FALSE, quiet_hours_start = '08:00', quiet_hours_end = '10:00' WHERE id = rs.id;
+    v := pg_temp.set_mode(v_owner, v_family, 'solo', '09:00');
+    SELECT * INTO rs FROM receiver_settings WHERE id = rs.id;
+    ASSERT rs.schedule_type = 'daily' AND rs.checkin_time = '09:00' AND rs.quiet_hours_start IS NULL
+        AND rs.quiet_hours_end IS NULL AND rs.escalation_enabled AND rs.receiver_mode = 'standard', rs::text;
+
+    -- What the solo user sets later survives another call.
+    UPDATE receiver_settings SET schedule_type = 'weekday_weekend', escalation_enabled = FALSE,
+        quiet_hours_start = '22:00', quiet_hours_end = '06:00' WHERE id = rs.id;
+    v := pg_temp.set_mode(v_owner, v_family, 'solo', '09:30');
+    SELECT * INTO rs FROM receiver_settings WHERE id = rs.id;
+    ASSERT rs.schedule_type = 'weekday_weekend' AND rs.checkin_time = '09:30' AND NOT rs.escalation_enabled
+        AND rs.quiet_hours_start = '22:00', rs::text;
+END $$;
+
+-- A smaller plan can take the friends away, and the owner is then told.
+DO $$
+DECLARE v_owner UUID := pg_temp.person(); v_family UUID := pg_temp.family(v_owner);
+BEGIN
+    PERFORM pg_temp.join_family(v_family, 'viewer');
+    ASSERT pg_temp.set_mode(v_owner, v_family, 'solo')->'nobody_to_alert' = 'false';
+    UPDATE families SET max_viewers = 0 WHERE id = v_family;
+    ASSERT pg_temp.set_mode(v_owner, v_family, 'solo')->'nobody_to_alert' = 'true';
+END $$;
+
 -- Prompt and escalation, solo beside family.
 DO $$
 DECLARE
