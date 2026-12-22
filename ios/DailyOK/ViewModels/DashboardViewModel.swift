@@ -94,6 +94,8 @@ final class DashboardViewModel: ObservableObject {
     @Published var alerts: [DailyOKAlert] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
+    /// Set when "check on them now" got to nobody.
+    @Published var unreachedPrompt: UnreachedPrompt?
     /// Set true when a milestone (a receiver reaching a multi-day streak) makes
     /// this a good moment to ask for an App Store rating. The view observes this
     /// and presents the system prompt, then resets it.
@@ -295,11 +297,17 @@ final class DashboardViewModel: ObservableObject {
     func sendOnDemandCheckIn(to receiverId: UUID) async -> Bool {
         guard let family else { return false }
         do {
-            try await CheckInService.shared.sendOnDemandCheckIn(
+            let delivery = try await CheckInService.shared.sendOnDemandCheckIn(
                 receiverId: receiverId,
                 familyId: family.id
             )
-            return true
+            let card = receiverCards.first { $0.id == receiverId }
+            unreachedPrompt = UnreachedPrompt(
+                name: card?.name ?? String(localized: "your family member", comment: "Stands in for a receiver whose name is unknown"),
+                phone: card?.phone,
+                delivery: delivery
+            )
+            return delivery == .sent
         } catch {
             errorMessage = error.localizedDescription
             return false

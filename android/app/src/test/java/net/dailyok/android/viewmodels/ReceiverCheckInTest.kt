@@ -129,6 +129,21 @@ class ReceiverCheckInTest {
     }
 
     @Test
+    fun `a late I'm OK answers the window that asked, not the closest one`() {
+        val days = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+        val times = days.joinToString(",") { """"$it":["04:00","12:00","23:00"]""" }
+        settings = settingsJson(""""schedule_type":"custom","custom_schedule":{"multiTimes":{$times}}""", noonZone)
+        requests = requestAt(hoursAgo(8), status = "missed", slot = "04:00")
+        val viewModel = viewModel()
+
+        viewModel.checkIn()
+        viewModel.await { it.hasCheckedInToday }
+
+        // As 12:00, it would stop the server from asking at 12:00.
+        assertEquals("04:00", sent().single()["slot_key"]?.jsonPrimitive?.content)
+    }
+
+    @Test
     fun `I'm OK on a one-window day sends no slot`() {
         val viewModel = viewModel()
 

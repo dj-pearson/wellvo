@@ -98,6 +98,9 @@ class ReceiverViewModel @Inject constructor(
     /** Null until loaded; decides which window an "I'm OK" answers. */
     private var settings: ReceiverSettings? = null
 
+    /** What an "I'm OK" would answer, as last read. */
+    private var openRequest: CheckInRequest? = null
+
     private var loadJob: Job? = null
 
     /** Counts answers given here, so a load that started before one can't undo it on screen. */
@@ -231,6 +234,7 @@ class ReceiverViewModel @Inject constructor(
                 }
 
                 if (!answered) forgetLastAnswer()
+                this@ReceiverViewModel.openRequest = openRequest
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     familyId = member.familyId,
@@ -323,9 +327,10 @@ class ReceiverViewModel @Inject constructor(
                     requestId = requestId,
                     mood = state.selectedMood?.name?.lowercase(),
                     source = "app",
-                    slotKey = currentSlotKey()
+                    slotKey = answeredSlotKey()
                 )
 
+                openRequest = null
                 analyticsService.track(AnalyticsService.CHECK_IN_COMPLETED)
                 if (!sent) {
                     _uiState.value = _uiState.value.copy(
@@ -371,6 +376,15 @@ class ReceiverViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * The window an answer given now is for. An open request from today names it,
+     * as when answering from the notification: the closest window could be the next
+     * one, and the server would then never ask for that one.
+     */
+    private fun answeredSlotKey(): String? =
+        openRequest?.takeIf { checkInService.isWithinLocalToday(it.createdAt, settings?.timezone) }?.slotKey
+            ?: currentSlotKey()
 
     /** In the schedule's zone, because that is where the server's window times are. */
     private fun currentSlotKey(): String? {
@@ -518,10 +532,11 @@ class ReceiverViewModel @Inject constructor(
                     familyId = familyId,
                     receiverId = receiverId,
                     kidResponseType = kidResponseType,
-                    slotKey = currentSlotKey(),
+                    slotKey = answeredSlotKey(),
                     // Android can be wrong about being offline, so still try once.
                     maxAttempts = if (wasOnline) 3 else 1
                 )
+                if (result.alerted == true) openRequest = null
                 val current = _uiState.value.copy(urgent = UrgentState.from(kind, result.alerted))
                 _uiState.value = if (result.alerted == true && result.checkIn != null) {
                     current.copy(

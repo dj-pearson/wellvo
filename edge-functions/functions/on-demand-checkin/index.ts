@@ -115,7 +115,7 @@ export async function handleOnDemandCheckin(req: Request, auth: AuthResult): Pro
       type: "on_demand",
     });
     return new Response(
-      JSON.stringify({ success: true, request_id: request.id, device_reached: failure === null }),
+      JSON.stringify({ success: true, request_id: request.id, device_reached: failure === null, channel: "sms" }),
       { headers: { "Content-Type": "application/json" } }
     );
   }
@@ -158,6 +158,18 @@ export async function handleOnDemandCheckin(req: Request, auth: AuthResult): Pro
     });
   }
 
+  // With texting switched off, or the channel unreadable, someone who checks in by
+  // text ends up here with no device. Their owner must not hear about a phone.
+  let byText = false;
+  if (failure) {
+    const { data } = await supabaseAdmin
+      .from("receiver_settings")
+      .select("check_in_channel")
+      .eq("family_member_id", receiverMember.id)
+      .maybeSingle();
+    byText = data?.check_in_channel === "sms";
+  }
+
   return new Response(
     JSON.stringify({
       // The request was created. Shipped apps read these two; whether anyone's
@@ -166,6 +178,8 @@ export async function handleOnDemandCheckin(req: Request, auth: AuthResult): Pro
       request_id: request.id,
       /** Apple or Google accepted the prompt for at least one device. */
       device_reached: failure === null,
+      /** Only for someone who checks in by text; absent means the app. */
+      ...(byText ? { channel: "sms" } : {}),
     }),
     { headers: { "Content-Type": "application/json" } }
   );

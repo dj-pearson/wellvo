@@ -143,6 +143,11 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 await CheckInService.shared.confirmDelivery(checkinRequestId: requestId)
             }
         }
+        if notification.request.content.categoryIdentifier == "CHECKIN_REQUEST" {
+            Task { @MainActor in
+                NotificationCenter.default.post(name: ReceiverCheckInAftermath.didReceiveRequest, object: nil)
+            }
+        }
         completionHandler([.banner, .sound, .badge])
     }
 

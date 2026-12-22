@@ -12,10 +12,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import net.dailyok.android.data.models.CheckIn
 import net.dailyok.android.data.models.CheckInRequest
 import net.dailyok.android.data.models.CheckInRequestStatus
+import net.dailyok.android.data.models.PromptDelivery
 import net.dailyok.android.data.models.UrgentKind
 import net.dailyok.android.data.models.UrgentSendResult
 import net.dailyok.android.network.ApiService
@@ -170,10 +172,10 @@ class CheckInService @Inject constructor(
         }
     }
 
-    suspend fun sendOnDemandCheckIn(familyId: String, receiverId: String): String {
+    suspend fun sendOnDemandCheckIn(familyId: String, receiverId: String): PromptDelivery {
         try {
-            return apiService.onDemandCheckin(
-                OnDemandCheckinRequest(receiverId = receiverId, familyId = familyId)
+            return parsePromptDelivery(
+                apiService.onDemandCheckin(OnDemandCheckinRequest(receiverId = receiverId, familyId = familyId))
             )
         } catch (e: DailyOKError) {
             throw e
@@ -387,6 +389,15 @@ class CheckInService @Inject constructor(
                 checkIn = answer?.get("checkin")?.let {
                     runCatching { json.decodeFromJsonElement<CheckIn>(it) }.getOrNull()
                 }
+            )
+        }
+
+        /** Lenient: the server made the request, so an answer without the field is not a failure. */
+        internal fun parsePromptDelivery(body: String): PromptDelivery {
+            val answer = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+            return PromptDelivery.from(
+                deviceReached = (answer?.get("device_reached") as? JsonPrimitive)?.booleanOrNull,
+                channel = (answer?.get("channel") as? JsonPrimitive)?.contentOrNull
             )
         }
 

@@ -258,15 +258,22 @@ actor CheckInService {
         )
     }
 
-    /// Owner sends on-demand check-in request
-    func sendOnDemandCheckIn(receiverId: UUID, familyId: UUID) async throws {
-        try await EdgeFunctionsClient.invoke(
-            "on-demand-checkin",
-            body: [
-                "receiver_id": receiverId.uuidString,
-                "family_id": familyId.uuidString,
-            ]
-        )
+    /// Owner sends on-demand check-in request. Throws when it was not made;
+    /// otherwise says whether it reached them.
+    func sendOnDemandCheckIn(receiverId: UUID, familyId: UUID) async throws -> OnDemandCheckInResult.Delivery {
+        do {
+            let result: OnDemandCheckInResult = try await EdgeFunctionsClient.invoke(
+                "on-demand-checkin",
+                body: [
+                    "receiver_id": receiverId.uuidString,
+                    "family_id": familyId.uuidString,
+                ]
+            )
+            return result.delivery
+        } catch is DecodingError {
+            // Accepted, with an answer we can't read.
+            return .sent
+        }
     }
 
     private struct SnoozeParams: Encodable {

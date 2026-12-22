@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,10 +15,13 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import net.dailyok.android.data.models.AppUser
 import net.dailyok.android.data.models.DaySchedule
+import net.dailyok.android.data.models.PromptDelivery
 import net.dailyok.android.data.models.ReceiverMode
 import net.dailyok.android.data.models.ReceiverSettings
 import net.dailyok.android.data.models.ScheduleType
+import net.dailyok.android.data.models.UnreachedPrompt
 import net.dailyok.android.network.DailyOKError
 import net.dailyok.android.services.CheckInService
 import javax.inject.Inject
@@ -45,6 +49,9 @@ class ReceiverSettingsViewModel @Inject constructor(
 
     private val _isSendingManual = MutableStateFlow(false)
     val isSendingManual: StateFlow<Boolean> = _isSendingManual.asStateFlow()
+
+    private val _unreachedPrompt = MutableStateFlow<UnreachedPrompt?>(null)
+    val unreachedPrompt: StateFlow<UnreachedPrompt?> = _unreachedPrompt.asStateFlow()
 
     // Editable state
     val schedulePaused = MutableStateFlow(false)
@@ -225,14 +232,29 @@ class ReceiverSettingsViewModel @Inject constructor(
         }
     }
 
-    fun sendManualCheckIn() {
+    /** Null too when it can't be read: the owner still hears that nobody was reached. */
+    private suspend fun phoneOf(userId: String): String? = try {
+        supabase.postgrest.from("users")
+            .select { filter { eq("id", userId) } }
+            .decodeSingleOrNull<AppUser>()?.phone
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    fun sendManualCheckIn(receiverName: String) {
         val famId = familyId ?: return
         val recId = receiverId ?: return
         viewModelScope.launch {
             _isSendingManual.value = true
             try {
-                checkInService.sendOnDemandCheckIn(familyId = famId, receiverId = recId)
-                _successMessage.value = "Check-in request sent."
+                val delivery = checkInService.sendOnDemandCheckIn(familyId = famId, receiverId = recId)
+                if (delivery == PromptDelivery.Sent) {
+                    _successMessage.value = "Check-in request sent."
+                } else {
+                    _unreachedPrompt.value = UnreachedPrompt(receiverName, phoneOf(recId), delivery)
+                }
             } catch (e: Exception) {
                 _errorMessage.value = e.message ?: "Failed to send check-in."
             }
@@ -240,6 +262,7 @@ class ReceiverSettingsViewModel @Inject constructor(
         }
     }
 
+    fun dismissUnreachedPrompt() { _unreachedPrompt.value = null }
     fun clearError() { _errorMessage.value = null }
     fun clearSuccessMessage() { _successMessage.value = null }
 

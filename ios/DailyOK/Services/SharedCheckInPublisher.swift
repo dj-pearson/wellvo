@@ -107,6 +107,10 @@ enum ReceiverCheckInAftermath {
     /// action), so an open ReceiverHomeView reloads.
     static let didCheckIn = Notification.Name("ReceiverCheckInAftermath.didCheckIn")
 
+    /// Posted when a check-in request arrives while the app is in front, so an
+    /// open ReceiverHomeView shows "I'm OK" again.
+    static let didReceiveRequest = Notification.Name("ReceiverCheckInAftermath.didReceiveRequest")
+
     @MainActor
     static func record(at date: Date) async {
         SharedCheckInPublisher.markCheckedIn(at: date)
