@@ -38,11 +38,13 @@ export interface SMSResult {
  */
 const FINAL_TWILIO_CODES = new Set([
   21211, // invalid 'To' number
+  21217, // not a valid phone number
   21265, // 'To' is a short code
   21408, // region not enabled on the account
   21610, // the recipient opted out
   21612, // no route from our sender to this number
   21614, // not a mobile number
+  21635, // a landline
 ]);
 
 export async function sendSMS(to: string, body: string): Promise<SMSResult> {

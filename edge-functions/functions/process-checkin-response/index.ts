@@ -541,6 +541,21 @@ async function readTwice<T extends { error: unknown }>(read: () => PromiseLike<T
   return first.error ? await read() : first;
 }
 
+/**
+ * Whether any of these people ever registered a phone. A dead token is retired
+ * by the first attempt, so the next one finds nothing to send to and would
+ * otherwise look like a family that never had a phone. Unreadable counts as yes.
+ */
+async function everHadADevice(userIds: string[]): Promise<boolean> {
+  if (userIds.length === 0) return false;
+  const { data, error } = await supabaseAdmin
+    .from("push_tokens")
+    .select("id")
+    .in("user_id", userIds)
+    .limit(1);
+  return !!error || (data ?? []).length > 0;
+}
+
 async function sendUrgentAlert(
   u: UrgentResponse,
   checkIn: Record<string, unknown> | null,
@@ -639,12 +654,13 @@ async function sendUrgentAlert(
 
   // No checkin_request_id on the log rows: escalation-tick reads rows that carry
   // one as the missed-check-in alert, and would then not send it.
+  const recipients = selectAlertRecipients(
+    family.data?.owner_id,
+    (viewers.data ?? []).map((v: { user_id: string }) => v.user_id),
+    receiverId,
+  );
   const { reached, retryable, smsRefused } = await deliverAlert({
-    recipients: selectAlertRecipients(
-      family.data?.owner_id,
-      (viewers.data ?? []).map((v: { user_id: string }) => v.user_id),
-      receiverId,
-    ),
+    recipients,
     messageFor: () => alertMessage,
     smsEnabled: settings.data?.sms_escalation_enabled === true,
     path,
@@ -652,10 +668,11 @@ async function sendUrgentAlert(
 
   const outcome = urgentOutcome({
     reached,
-    // A refused text will be refused again, but the 503 stays: the builds in the
-    // stores ignore `alerted`, so a 200 would tell someone asking for help that
-    // their family knows.
-    retryable: retryable || smsRefused || !!settings.error,
+    // A refused text or a retired phone will not work next time either, but the
+    // 503 stays: the builds in the stores ignore `alerted`, so a 200 would tell
+    // someone asking for help that their family knows.
+    retryable: retryable || smsRefused || !!settings.error ||
+      (reached === 0 && await everHadADevice(recipients.map((x) => x.userId))),
     recipientsUnknown: !!family.error || !!viewers.error,
   });
 

@@ -24,7 +24,7 @@ const twilio = (status: number, code: number, message: string) => () =>
 Deno.test("a number Twilio will never text is final", async () => {
   const bad = await send("+15005550001", twilio(400, 21211, "The 'To' number +15005550001 is not a valid phone number."));
   assertEquals([bad.success, bad.final, bad.requests], [false, true, 1]);
-  for (const code of [21265, 21408, 21610, 21612, 21614]) {
+  for (const code of [21217, 21265, 21408, 21610, 21612, 21614, 21635]) {
     assertEquals((await send("+15005550009", twilio(400, code, "x"))).final, true, String(code));
   }
 });
