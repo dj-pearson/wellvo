@@ -3,6 +3,7 @@ import { logError, logWarn } from "../../shared/logger.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 import { resolveAuthorizedUserId } from "../../shared/subscription-auth.ts";
 import { checkSignedTransaction, subscriptionVerificationMode } from "../../shared/subscription-verification.ts";
+import { ADDON_RECEIVER_IDS, ADDON_VIEWER_IDS, FAMILY, FAMILY_PLUS, isAddon, TIER_MAP } from "../../shared/subscription-products.ts";
 import type { AppStoreTransaction, verifyAppStoreTransaction } from "../../shared/app-store-jws.ts";
 
 const PATH = "/subscription-webhook";
@@ -14,49 +15,6 @@ interface SubscriptionUpdate {
   expiration_date?: string;
   app_account_token?: string; // UUID linking to Supabase user
   signed_transaction?: string; // StoreKit 2 jwsRepresentation; builds before TOP-007 omit it
-}
-
-// Product ID → tier + seat limits.
-//
-// Two product-ID namespaces are recognized:
-//   - `net.wellvo.*`  — the iOS App Store Connect source of truth (bundle id
-//     com.wellvo.ios). iOS `SubscriptionService.ProductIDs` sends these.
-//   - `net.dailyok.*` — the original namespace still registered for Android
-//     Google Play (`SubscriptionService.PRODUCT_IDS`) and any historical/
-//     sandbox iOS purchase.
-//
-// Per CLAUDE.md §E we never stop recognizing a product ID a subscriber may
-// still hold, so BOTH namespaces map to the same tiers. iOS purchases were
-// 400ing ("Unknown product_id") because only the dailyok namespace was known.
-// FOLLOW-UP: unify on a single namespace once Google Play products are
-// re-registered under net.wellvo.* (requires Play Console work).
-const CAREGIVER = { tier: "caregiver", maxReceivers: 1, maxViewers: 3 };
-const FAMILY = { tier: "family", maxReceivers: 3, maxViewers: 5 };
-const FAMILY_PLUS = { tier: "family_plus", maxReceivers: 6, maxViewers: 10 };
-
-const TIER_MAP: Record<string, { tier: string; maxReceivers: number; maxViewers: number }> = {
-  // iOS / App Store Connect (source of truth)
-  "net.wellvo.caregiver.monthly": CAREGIVER,
-  "net.wellvo.caregiver.yearly": CAREGIVER,
-  "net.wellvo.family.monthly": FAMILY,
-  "net.wellvo.family.yearly": FAMILY,
-  "net.wellvo.familyplus.monthly": FAMILY_PLUS,
-  "net.wellvo.familyplus.yearly": FAMILY_PLUS,
-  // Android / Google Play + historical iOS sandbox
-  "net.dailyok.caregiver.monthly": CAREGIVER,
-  "net.dailyok.caregiver.yearly": CAREGIVER,
-  "net.dailyok.family.monthly": FAMILY,
-  "net.dailyok.family.yearly": FAMILY,
-  "net.dailyok.familyplus.monthly": FAMILY_PLUS,
-  "net.dailyok.familyplus.yearly": FAMILY_PLUS,
-};
-
-// Add-on product IDs, both namespaces.
-const ADDON_RECEIVER_IDS = new Set(["net.wellvo.addon.receiver", "net.dailyok.addon.receiver"]);
-const ADDON_VIEWER_IDS = new Set(["net.wellvo.addon.viewer", "net.dailyok.addon.viewer"]);
-
-function isAddon(productId: string): boolean {
-  return ADDON_RECEIVER_IDS.has(productId) || ADDON_VIEWER_IDS.has(productId);
 }
 
 /** `verify` is a parameter so tests can trust a locally generated root. */

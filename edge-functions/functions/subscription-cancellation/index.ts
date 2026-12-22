@@ -3,8 +3,8 @@ import type { AuthResult } from "../../shared/auth.ts";
 import { resolveAuthorizedUserId } from "../../shared/subscription-auth.ts";
 
 /**
- * Handles App Store subscription cancellation/expiration notifications.
- * Called via App Store Server Notifications v2 or manually from the iOS app.
+ * Records that a subscription will not renew.
+ * App Store Server Notifications go to /app-store-notifications instead.
  * Service-role-only for server-to-server calls, or user-authenticated for self-cancellation.
  */
 export async function handleSubscriptionCancellation(req: Request, auth: AuthResult): Promise<Response> {

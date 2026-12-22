@@ -50,6 +50,7 @@ import { handleEscalationTick } from "./functions/escalation-tick/index.ts";
 import { handleOnDemandCheckin } from "./functions/on-demand-checkin/index.ts";
 import { handleCancelEscalation } from "./functions/cancel-escalation/index.ts";
 import { handleRegisterLiveActivityToken } from "./functions/register-live-activity-token/index.ts";
+import { handleAppStoreNotifications } from "./functions/app-store-notifications/index.ts";
 import { handleSubscriptionWebhook } from "./functions/subscription-webhook/index.ts";
 import { handleInviteReceiver } from "./functions/invite-receiver/index.ts";
 import { handleSubscriptionCancellation } from "./functions/subscription-cancellation/index.ts";
@@ -83,6 +84,12 @@ const webhookSecretRoutes: Record<string, string> = {
   "/ingest-metrics": "INGEST_METRICS_WEBHOOK_SECRET",
 };
 
+// Routes whose handler authenticates the request itself. Apple signs the body of
+// its notifications and can send neither a JWT nor a shared secret. Not rate
+// limited: a forged request is refused before any database work, while refusing a
+// real one would delay a renewal until Apple's next attempt, an hour or more later.
+const selfAuthenticatedRoutes: ReadonlySet<string> = new Set(["/app-store-notifications"]);
+
 // All routes
 const routes: Record<string, FunctionHandler> = {
   "/send-checkin-notification": handleSendCheckinNotification,
@@ -92,6 +99,7 @@ const routes: Record<string, FunctionHandler> = {
   "/on-demand-checkin": handleOnDemandCheckin,
   "/cancel-escalation": handleCancelEscalation,
   "/register-live-activity-token": handleRegisterLiveActivityToken,
+  "/app-store-notifications": handleAppStoreNotifications,
   "/subscription-webhook": handleSubscriptionWebhook,
   "/invite-receiver": handleInviteReceiver,
   "/subscription-cancellation": handleSubscriptionCancellation,
@@ -219,6 +227,8 @@ async function handler(req: Request): Promise<Response> {
       return jsonWithCors({ error: "Unauthorized" }, 401, req);
     }
     auth = { authenticated: true, isServiceRole: true };
+  } else if (selfAuthenticatedRoutes.has(path)) {
+    auth = { authenticated: false, isServiceRole: false };
   } else {
     // Verify authentication (JWT or service role key)
     auth = await verifyRequest(req);

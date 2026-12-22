@@ -113,23 +113,46 @@ const encodeJson = (value: unknown) => base64url.encode(JSON.stringify(value));
 export const x5cOf = (chain: Chain) =>
   [chain.leaf, chain.intermediate, chain.root].map((c) => Buffer.from(c.der).toString("base64"));
 
-export async function signTransaction(
+export function signTransaction(
   chain: Chain,
   payload: Record<string, unknown> = {},
   header: Record<string, unknown> = {},
 ): Promise<string> {
+  return signJws(chain, {
+    transactionId: "2000",
+    originalTransactionId: "1000",
+    bundleId: "com.wellvo.ios",
+    productId: "net.wellvo.family.monthly",
+    environment: "Production",
+    purchaseDate: daysFromNow(-1).getTime(),
+    expiresDate: daysFromNow(29).getTime(),
+    ...payload,
+  }, header);
+}
+
+/** `data` holds the inner JWS strings, as Apple sends them. */
+export function signNotification(
+  chain: Chain,
+  notificationType: string,
+  data: Record<string, unknown> = {},
+  payload: Record<string, unknown> = {},
+): Promise<string> {
+  return signJws(chain, {
+    notificationType,
+    notificationUUID: "cccccccc-0000-4000-8000-000000000003",
+    version: "2.0",
+    data: { bundleId: "com.wellvo.ios", environment: "Production", ...data },
+    ...payload,
+  });
+}
+
+export async function signJws(
+  chain: Chain,
+  payload: Record<string, unknown>,
+  header: Record<string, unknown> = {},
+): Promise<string> {
   const input = `${encodeJson({ alg: "ES256", x5c: x5cOf(chain), ...header })}.${
-    encodeJson({
-      transactionId: "2000",
-      originalTransactionId: "1000",
-      bundleId: "com.wellvo.ios",
-      productId: "net.wellvo.family.monthly",
-      environment: "Production",
-      purchaseDate: daysFromNow(-1).getTime(),
-      signedDate: Date.now(),
-      expiresDate: daysFromNow(29).getTime(),
-      ...payload,
-    })
+    encodeJson({ signedDate: Date.now(), ...payload })
   }`;
   const key = await crypto.subtle.importKey(
     "pkcs8",

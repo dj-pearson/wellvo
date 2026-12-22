@@ -1,9 +1,10 @@
 /**
- * Verifies a StoreKit 2 signed transaction (JWSTransaction) offline: the
- * certificate chain in the header up to a pinned Apple root, then the ES256
- * signature over the payload.
+ * Verifies what Apple signs with JWS, a StoreKit 2 transaction or an App Store
+ * server notification, offline: the certificate chain in the header up to a
+ * pinned Apple root, then the ES256 signature over the payload.
  *
  * https://developer.apple.com/documentation/appstoreserverapi/jwstransactiondecodedpayload
+ * https://developer.apple.com/documentation/appstoreservernotifications/responsebodyv2decodedpayload
  *
  * Validity dates are checked at the payload's signedDate, as Apple's own server
  * library does offline. A yearly subscriber's device can hold a transaction
@@ -75,6 +76,8 @@ export interface AppStoreTransaction {
   appAccountToken?: string;
   purchaseDate: Date;
   signedDate: Date;
+  /** End of the period bought, whether or not it was refunded. */
+  expiresDate?: Date;
   /** When access ends: the refund date if Apple took the purchase back, else the expiry. */
   endsAt?: Date;
 }
@@ -86,11 +89,82 @@ export interface VerifyOptions {
   now?: Date;
 }
 
+/** The parts of a server notification this server uses. */
+export interface AppStoreNotification {
+  notificationUUID: string;
+  notificationType: string;
+  subtype?: string;
+  environment?: string;
+  signedDate: Date;
+  /** Absent on notifications about no single purchase, such as TEST. */
+  transaction?: AppStoreTransaction;
+  /** End of Apple's billing grace period, while a failed renewal is retried. */
+  gracePeriodExpiresDate?: Date;
+}
+
 /** Throws AppStoreJwsError unless every check passes. */
 export async function verifyAppStoreTransaction(
   jws: string,
-  { bundleId, root = APPLE_ROOT_CA_G3, now = new Date() }: VerifyOptions,
+  options: VerifyOptions,
 ): Promise<AppStoreTransaction> {
+  const { payload, signedDate } = await verifyJws(jws, options);
+  const expiresDate = optionalDate(payload, "expiresDate");
+  const transaction: AppStoreTransaction = {
+    transactionId: requireString(payload, "transactionId"),
+    originalTransactionId: requireString(payload, "originalTransactionId"),
+    bundleId: requireString(payload, "bundleId"),
+    productId: requireString(payload, "productId"),
+    environment: requireEnvironment(payload),
+    appAccountToken: payload.appAccountToken == null
+      ? undefined
+      : requireString(payload, "appAccountToken").toLowerCase(),
+    purchaseDate: requireDate(payload, "purchaseDate"),
+    signedDate,
+    expiresDate,
+    endsAt: optionalDate(payload, "revocationDate") ?? expiresDate,
+  };
+  requireBundle(transaction.bundleId, options);
+  return transaction;
+}
+
+/**
+ * Throws AppStoreJwsError unless every check passes, for the notification and for
+ * the signed transaction and renewal info inside it.
+ */
+export async function verifyAppStoreNotification(
+  jws: string,
+  options: VerifyOptions,
+): Promise<AppStoreNotification> {
+  const { payload, signedDate } = await verifyJws(jws, options);
+  // Which of these is present depends on the type; each names the app.
+  const about = [payload.data, payload.summary, payload.externalPurchaseToken, payload.appData].find((v) =>
+    typeof v === "object" && v !== null
+  ) as Record<string, unknown> | undefined;
+  if (!about) throw new AppStoreJwsError("malformed", "notification names no app");
+  requireBundle(requireString(about, "bundleId"), options);
+
+  const { signedTransactionInfo, signedRenewalInfo } = about;
+  const renewal = signedRenewalInfo == null
+    ? undefined
+    : await verifyJws(requireString(about, "signedRenewalInfo"), options);
+  return {
+    notificationUUID: requireString(payload, "notificationUUID"),
+    notificationType: requireString(payload, "notificationType"),
+    subtype: payload.subtype == null ? undefined : requireString(payload, "subtype"),
+    environment: about.environment == null ? undefined : requireString(about, "environment"),
+    signedDate,
+    transaction: signedTransactionInfo == null
+      ? undefined
+      : await verifyAppStoreTransaction(requireString(about, "signedTransactionInfo"), options),
+    gracePeriodExpiresDate: renewal && optionalDate(renewal.payload, "gracePeriodExpiresDate"),
+  };
+}
+
+/** The payload, once the chain and the signature over it have been checked. */
+async function verifyJws(
+  jws: string,
+  { root = APPLE_ROOT_CA_G3, now = new Date() }: VerifyOptions,
+): Promise<{ payload: Record<string, unknown>; signedDate: Date }> {
   const parts = jws.split(".");
   if (parts.length !== 3) throw new AppStoreJwsError("malformed", "not a compact JWS");
   const header = decodeJson(parts[0]);
@@ -120,28 +194,7 @@ export async function verifyAppStoreTransaction(
   );
   if (!signed) throw new AppStoreJwsError("bad_signature", "payload signature does not match");
 
-  // Everything below is now Apple's word.
-  const transaction: AppStoreTransaction = {
-    transactionId: requireString(payload, "transactionId"),
-    originalTransactionId: requireString(payload, "originalTransactionId"),
-    bundleId: requireString(payload, "bundleId"),
-    productId: requireString(payload, "productId"),
-    environment: requireEnvironment(payload),
-    appAccountToken: payload.appAccountToken == null
-      ? undefined
-      : requireString(payload, "appAccountToken").toLowerCase(),
-    purchaseDate: requireDate(payload, "purchaseDate"),
-    signedDate,
-    endsAt: payload.revocationDate != null
-      ? requireDate(payload, "revocationDate")
-      : payload.expiresDate != null
-      ? requireDate(payload, "expiresDate")
-      : undefined,
-  };
-  if (transaction.bundleId !== bundleId) {
-    throw new AppStoreJwsError("wrong_bundle_id", "transaction belongs to another app");
-  }
-  return transaction;
+  return { payload, signedDate };
 }
 
 /**
@@ -395,6 +448,14 @@ function requireDate(payload: Record<string, unknown>, field: string): Date {
   const date = new Date(typeof value === "number" ? value : NaN);
   if (Number.isNaN(date.getTime())) throw new AppStoreJwsError("malformed", `missing ${field}`);
   return date;
+}
+
+function optionalDate(payload: Record<string, unknown>, field: string): Date | undefined {
+  return payload[field] == null ? undefined : requireDate(payload, field);
+}
+
+function requireBundle(actual: string, { bundleId }: VerifyOptions): void {
+  if (actual !== bundleId) throw new AppStoreJwsError("wrong_bundle_id", "signed for another app");
 }
 
 function requireEnvironment(payload: Record<string, unknown>): "Production" | "Sandbox" {
