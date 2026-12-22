@@ -21,6 +21,8 @@ import { selectAlertRecipients } from "../../shared/alert-fanout.ts";
 import { deliverAlert } from "../../shared/alert-delivery.ts";
 import { logError } from "../../shared/logger.ts";
 import { deactivateDeadTokens } from "../../shared/push-tokens.ts";
+import { mayCheckIn } from "../../shared/solo-family.ts";
+import { friendUrgentMessage } from "../../shared/solo-copy.ts";
 
 function haversineDistance(
   lat1: number, lon1: number,
@@ -162,7 +164,15 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
     .eq("status", "active")
     .single();
 
-  if (!membership || membership.role !== "receiver") {
+  const { allowed, solo } = await mayCheckIn(membership?.role, receiverId, familyId);
+  if (allowed === "unknown") {
+    // Not a 403: the apps take that as final and drop the check-in.
+    return new Response(
+      JSON.stringify({ error: "Could not verify the family, please try again" }),
+      { status: 503, headers: { "Content-Type": "application/json" } }
+    );
+  }
+  if (!membership || allowed === "no") {
     return new Response(
       JSON.stringify({ error: "Invalid receiver or family" }),
       { status: 403, headers: { "Content-Type": "application/json" } }
@@ -278,7 +288,7 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
   if (alertType) {
     const urgent: UrgentResponse = {
       receiverId, familyId, membershipId: membership.id, alertType, occurredAt,
-      receiverTz, isBackfill, insertData, existingCheckIn, body, distanceFromHome,
+      receiverTz, isBackfill, insertData, existingCheckIn, body, distanceFromHome, solo,
     };
     return await runExclusive(
       `${familyId}:${receiverId}:${alertType}`,
@@ -297,6 +307,9 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
 
   // Update battery level on user profile if provided
   await updateBattery(receiverId, body.battery_level);
+
+  // Everything below tells the owner. In a solo family they just did it themselves.
+  if (solo) return markRequestsAndRespond(receiverId, familyId, checkIn, isBackfill, undefined, replay);
 
   const isKidInfoResponse = body.kid_response_type === "picking_me_up" || body.kid_response_type === "can_stay_longer";
 
@@ -472,6 +485,8 @@ interface UrgentResponse {
   existingCheckIn: Record<string, unknown> | null;
   body: ProcessCheckinRequest;
   distanceFromHome: number | null;
+  /** The owner's own request, in a solo family: only friends are left to tell. */
+  solo: boolean;
 }
 
 /**
@@ -525,9 +540,14 @@ async function handleUrgentResponse(u: UrgentResponse): Promise<Response> {
     ? "reached"
     : await sendUrgentAlert(u, checkIn, plan.prior?.id ?? null, path);
 
-  if (outcome === "retry") {
+  // Nobody to tell is accepted with a 200 in a family. A solo user has nobody else
+  // who might notice, and installed apps show any 200 as sent.
+  if (outcome === "retry" || (outcome === "nobody" && u.solo)) {
     return new Response(
-      JSON.stringify({ error: "Your family could not be alerted", alerted: false }),
+      JSON.stringify({
+        error: u.solo ? "None of your friends could be alerted" : "Your family could not be alerted",
+        alerted: false,
+      }),
       { status: 503, headers: { "Content-Type": "application/json" } }
     );
   }
@@ -592,11 +612,13 @@ async function sendUrgentAlert(
   }
 
   const displayName = sanitizeDisplayName(receiver.data?.display_name || "A family member");
-  const { title, message } = buildUrgentAlertText(
+  const urgentText = buildUrgentAlertText(
     alertType,
     displayName,
     u.isBackfill ? formatOccurredAt(u.receiverTz, u.occurredAt.toISOString(), true) : null,
   );
+  const title = urgentText.title;
+  const message = u.solo ? friendUrgentMessage(urgentText.message) : urgentText.message;
 
   // occurred_at and reached are what planUrgentAlert reads on a repeat.
   const alertData: Record<string, unknown> = {

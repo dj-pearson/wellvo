@@ -12,6 +12,8 @@ import type { AlertMessage } from "../../shared/alert-delivery.ts";
 import type { AlertRecipient } from "../../shared/alert-fanout.ts";
 import { decideStep, ownerWasReached, planResend } from "../../shared/escalation-outcome.ts";
 import type { PriorRow } from "../../shared/escalation-outcome.ts";
+import { escalatesToFriends, tellNobodyWasAlerted } from "../../shared/solo-family.ts";
+import { buildFriendAlert } from "../../shared/solo-copy.ts";
 
 const PATH = "/escalation-tick";
 
@@ -246,7 +248,11 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
     .eq("id", receiver_id)
     .single();
 
-  if (escalation_step === 2) {
+  // In a solo family step 2 goes to the friends, and step 3 to any of them that
+  // step 2 did not reach.
+  const solo = await escalatesToFriends(owner_id, receiver_id, family_id);
+
+  if (escalation_step === 2 && !solo) {
     // Step 2: Alert to Owner
     const name = sanitizeDisplayName(receiver?.display_name || "Your family member");
     const title = "Missed Check-In";
@@ -287,6 +293,13 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
     .eq("role", "viewer")
     .eq("status", "active");
   if (viewersError) return lookupFailedResponse(escalation_step);
+  const recipients = (viewers ?? []).map((v: { user_id: string }) => ({ userId: v.user_id, role: "viewer" as const }));
+
+  if (solo) {
+    const friendAlert = buildFriendAlert(
+      sanitizeDisplayName(receiver?.display_name || "Your friend"), receiver_id, request_id);
+    return await runStep(body, escalation_step, recipients, friendAlert, true);
+  }
 
   const name = sanitizeDisplayName(receiver?.display_name || "A family member");
   const title = "Family Alert";
@@ -294,7 +307,7 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
   return await runStep(
     body,
     escalation_step,
-    (viewers ?? []).map((v: { user_id: string }) => ({ userId: v.user_id, role: "viewer" as const })),
+    recipients,
     {
       apns: {
         aps: {
@@ -343,9 +356,11 @@ async function runStep(
   step: number,
   recipients: AlertRecipient[],
   message: AlertMessage,
+  /** The recipients are a solo user's friends, at step 2 as well as 3. */
+  solo = false,
 ): Promise<Response> {
   const { request_id, receiver_id, family_id } = body;
-  const role = step <= 1 ? "receiver" : step === 2 ? "owner" : "viewer";
+  const role = step <= 1 ? "receiver" : step === 2 && !solo ? "owner" : "viewer";
 
   let prior: PriorRow[] = [];
   if (request_id) {
@@ -386,13 +401,17 @@ async function runStep(
   if (decision.bringForwardViewers && request_id && !(await bringForwardViewers(request_id))) {
     resend = true;
   }
-  if (decision.nobodyReached && await claimUnreachedReport(request_id)) {
+  // Solo step 2 leaves it to the resend or step 3 when they might still get through:
+  // it is reported once, and must not be reported too early.
+  const settled = !solo || step > 2 || !resend;
+  if (decision.nobodyReached && settled && await claimUnreachedReport(request_id)) {
     logError("Missed check-in: nobody in the family could be alerted", null, {
       path: PATH,
       request_id,
       family_id,
       viewers: recipients.length,
     });
+    if (solo) await tellNobodyWasAlerted(receiver_id, recipients.length, PATH);
   }
 
   if (resend) return resendResponse(step, "Not everyone could be alerted");
