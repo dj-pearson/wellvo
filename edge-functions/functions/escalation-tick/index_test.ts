@@ -32,6 +32,8 @@ type Replies = (table: string, url: URL) => Reply | undefined;
 let replies: Replies = () => undefined;
 let texts = 0;
 let smsWorks = true;
+/** Twilio's error body while smsWorks is false. */
+let smsError: Record<string, unknown> = { message: "unreachable" };
 let errors: string[] = [];
 /** Every write, in order; answered with writeReply when it returns something. */
 interface Write { method: string; table: string; query: Record<string, string>; body: Record<string, unknown> }
@@ -43,7 +45,7 @@ const written = (table: string) => writes.filter((w) => w.table === table);
 const fakeFetch: typeof fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   if (url.host === "api.twilio.com") {
-    if (!smsWorks) return Promise.resolve(Response.json({ message: "unreachable" }, { status: 400 }));
+    if (!smsWorks) return Promise.resolve(Response.json(smsError, { status: 400 }));
     texts++;
     return Promise.resolve(Response.json({ sid: "x" }, { status: 201 }));
   }
@@ -187,6 +189,19 @@ Deno.test("a failed owner text both brings the viewers forward and asks for a re
   }
   assertEquals(written("checkin_requests").length, 1);
   assertEquals("next_retry_at" in written("notification_log")[0].body, false, "the outbox alone resends it");
+});
+
+Deno.test("a text that can never arrive is not resent, and the viewers are still told early", async () => {
+  smsWorks = false;
+  smsError = { code: 21211, message: "The 'To' number +15005550001 is not a valid phone number.", status: 400 };
+  try {
+    assertEquals(await run(2, () => undefined), { status: 200, texts: 0 });
+  } finally {
+    smsWorks = true;
+    smsError = { message: "unreachable" };
+  }
+  assertEquals(written("checkin_requests").length, 1);
+  assertEquals(written("notification_log")[0].body.status, "failed");
 });
 
 Deno.test("an owner who was reached leaves the clock alone", async () => {

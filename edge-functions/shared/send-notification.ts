@@ -6,6 +6,7 @@
 import { supabaseAdmin } from "./supabase.ts";
 import { sendPushNotification } from "./apns.ts";
 import { sendFCMNotification } from "./fcm.ts";
+import { deactivateDeadTokens } from "./push-tokens.ts";
 // The payload shapes belong to the modules that send them. This file used to
 // redeclare its own APNsPayload with `"interruption-level"?: string`, which is
 // wider than the union apns.ts actually accepts — so every call here failed to
@@ -55,22 +56,7 @@ export async function sendNotificationToUser(
     })
   );
 
-  // Deactivate invalid tokens
-  for (let i = 0; i < results.length; i++) {
-    const isInvalid =
-      results[i].statusCode === 410 ||
-      results[i].reason === "NOT_FOUND" ||
-      results[i].reason === "UNREGISTERED";
-
-    if (isInvalid) {
-      await supabaseAdmin
-        .from("push_tokens")
-        .update({ is_active: false })
-        .eq("token", tokens[i].token);
-
-      console.log(`Deactivated invalid ${tokens[i].platform} token for user ${userId}`);
-    }
-  }
+  await deactivateDeadTokens(tokens, results, userId);
 
   const sent = results.filter((r) => r.success).length;
   return { sent, failed: results.length - sent, results };

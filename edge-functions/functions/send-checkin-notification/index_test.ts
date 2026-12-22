@@ -21,7 +21,7 @@ interface Call { method: string; table: string; query: Record<string, string>; b
 
 let replies: (c: Call) => Reply | undefined;
 let pushStatus: Record<string, number | "throw">;
-let pushes: { device: string; request: string }[];
+let pushes: { device: string; request: string; title: string; body: string; collapseId: string | null }[];
 let writes: Call[];
 
 const fakeFetch: typeof fetch = (input, init) => {
@@ -29,7 +29,8 @@ const fakeFetch: typeof fetch = (input, init) => {
   const { method = "GET", headers, body } = init as { method?: string; headers?: HeadersInit; body?: string };
   if (url.pathname.startsWith("/3/device/")) {
     const device = url.pathname.split("/").pop()!;
-    pushes.push({ device, request: JSON.parse(body!).checkin_request_id });
+    const { checkin_request_id: request, aps } = JSON.parse(body!);
+    pushes.push({ device, request, ...aps.alert, collapseId: new Headers(headers).get("apns-collapse-id") });
     const status = pushStatus[device] ?? 200;
     if (status === "throw") return Promise.reject(new Error("connection reset"));
     return Promise.resolve(status === 200 ? new Response(null) : Response.json({ reason: `HTTP ${status}` }, { status }));
@@ -164,6 +165,25 @@ Deno.test("a retry goes out for its own request and updates its own row", async 
     query: { id: "eq.log", delivery_confirmed_at: "is.null" },
     body: { status: "sent", error_message: null },
   }]);
+});
+
+Deno.test("a retry of an on-demand prompt still says who is asking", async () => {
+  await run({
+    retry: true,
+    replies: (c) => {
+      if (c.table === "checkin_requests") {
+        return { status: 200, body: [{ id: "older-request", slot_key: null, type: "on_demand", requested_by: "owner" }] };
+      }
+      return logRow(c) ??
+        (c.table === "users" ? { status: 200, body: [{ display_name: c.query.id === "eq.owner" ? "Olive" : "Rae" }] } : undefined);
+    },
+  });
+  const { title, body, collapseId } = pushes[0];
+  assertEquals([title, body, collapseId], [
+    "Someone is checking on you",
+    "Olive is checking on you. Tap to let them know you're OK.",
+    "ondemand-family",
+  ]);
 });
 
 Deno.test("a retry is dropped once the request is answered or the prompt confirmed", async () => {

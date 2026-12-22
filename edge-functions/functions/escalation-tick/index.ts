@@ -6,6 +6,7 @@ import { buildEscalationSMS } from "../../shared/sms.ts";
 import { logWarn, logError } from "../../shared/logger.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 import { sanitizeDisplayName } from "../../shared/validation.ts";
+import { deactivateDeadTokens } from "../../shared/push-tokens.ts";
 import { deliverAlert } from "../../shared/alert-delivery.ts";
 import type { AlertMessage } from "../../shared/alert-delivery.ts";
 import type { AlertRecipient } from "../../shared/alert-fanout.ts";
@@ -40,26 +41,6 @@ async function sendByPlatform(
       return sendPushNotification(t.token, apnsPayload, apnsOptions);
     })
   );
-}
-
-async function deactivateInvalidTokens(
-  tokens: PushToken[],
-  results: { success: boolean; statusCode: number; reason?: string }[],
-  userId: string,
-): Promise<void> {
-  for (let i = 0; i < results.length; i++) {
-    const isInvalid =
-      results[i].statusCode === 410 ||
-      results[i].reason === "NOT_FOUND" ||
-      results[i].reason === "UNREGISTERED";
-    if (isInvalid) {
-      await supabaseAdmin
-        .from("push_tokens")
-        .update({ is_active: false })
-        .eq("token", tokens[i].token);
-      console.log(`Deactivated invalid ${tokens[i].platform} token for user ${userId}`);
-    }
-  }
 }
 
 /**
@@ -148,7 +129,7 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
           { type: "geofence_alert", receiver_id },
           { priority: 10 },
         );
-        await deactivateInvalidTokens(ownerTokens, results, family.owner_id);
+        await deactivateDeadTokens(ownerTokens, results, family.owner_id);
       }
     }
 
@@ -190,7 +171,7 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
           { type: "low_battery_alert", receiver_id },
           { priority: 10 },
         );
-        await deactivateInvalidTokens(ownerTokens, results, targetOwnerId);
+        await deactivateDeadTokens(ownerTokens, results, targetOwnerId);
       }
     }
 

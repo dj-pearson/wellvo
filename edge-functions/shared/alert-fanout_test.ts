@@ -158,5 +158,9 @@ Deno.test("a failed attempt is retryable; having nothing to try is not", async (
   );
   assertEquals(await retryable({ sendPush: () => new Promise(() => {}) }), true);
   assertEquals(await retryable({ ...noTokens, sendSMS: () => Promise.resolve({ success: false }) }, true), true);
+  assertEquals(
+    await retryable({ ...noTokens, sendSMS: () => Promise.resolve({ success: false, final: true }) }, true),
+    false,
+  );
   assertEquals(await retryable({ ...noTokens, getPhone: () => Promise.reject(new Error("db down")) }, true), true);
 });

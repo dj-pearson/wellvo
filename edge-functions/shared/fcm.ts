@@ -18,6 +18,30 @@ export interface FCMPayload {
   data?: Record<string, string>;
 }
 
+interface FCMErrorBody {
+  error?: {
+    code?: number;
+    message?: string;
+    status?: string;
+    details?: { "@type"?: string; errorCode?: string }[];
+  };
+}
+
+const FCM_ERROR_TYPE = "type.googleapis.com/google.firebase.fcm.v1.FcmError";
+
+/**
+ * The FCM error code (UNREGISTERED, QUOTA_EXCEEDED, ...), which v1 puts in
+ * `error.details`. `error.message` is prose, and `error.status` is the generic
+ * Google code: NOT_FOUND for a dead token and for a wrong project id alike.
+ */
+function fcmErrorReason(body: FCMErrorBody | null): string {
+  const details = body?.error?.details;
+  const fcmError = Array.isArray(details)
+    ? details.find((d) => d?.["@type"] === FCM_ERROR_TYPE)
+    : undefined;
+  return fcmError?.errorCode || body?.error?.status || "Unknown FCM error";
+}
+
 let cachedAccessToken: string | null = null;
 let tokenExpiry = 0;
 
@@ -151,21 +175,14 @@ export async function sendFCMNotification(
       return { success: true, statusCode: response.status };
     }
 
-    const errorBody = await response.json().catch(() => ({}));
-    const errorDetails = (errorBody as Record<string, unknown>).error as
-      | Record<string, unknown>
-      | undefined;
-    const errorCode = errorDetails?.code as number | undefined;
-    const errorMessage = errorDetails?.message as string | undefined;
-    const reason = errorMessage || "Unknown FCM error";
-
-    console.error(`FCM send failed: token=${token.slice(0, 8)}..., status=${errorCode || response.status}, reason=${reason}`);
-
-    return {
-      success: false,
-      statusCode: errorCode || response.status,
-      reason,
-    };
+    const body = await response.json().catch(() => null) as FCMErrorBody | null;
+    const reason = fcmErrorReason(body);
+    const statusCode = body?.error?.code || response.status;
+    console.error(
+      `FCM send failed: token=${token.slice(0, 8)}..., status=${statusCode}, ` +
+      `reason=${reason}, message=${body?.error?.message ?? ""}`
+    );
+    return { success: false, statusCode, reason };
   } catch (err) {
     const reason = (err as Error).message;
     console.error(`FCM send error: token=${token.slice(0, 8)}..., error=${reason}`);

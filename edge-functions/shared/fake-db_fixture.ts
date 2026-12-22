@@ -16,11 +16,12 @@ export interface Call {
 
 let answer: (call: Call) => Reply;
 let calls: Call[] = [];
+let answerOther: (url: URL, init: RequestInit) => Response | Promise<Response>;
 
 // One stub for every test: supabase-js keeps the fetch it was created with.
 const fakeFetch: typeof fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
-  if (url.host !== "db.test") throw new Error(`unexpected request to ${url.host}`);
+  if (url.host !== "db.test") return Promise.resolve(answerOther(url, init as RequestInit));
   const { method = "GET", body } = init as { method?: string; body?: string };
   const call: Call = {
     method,
@@ -39,6 +40,10 @@ export async function withFakeDb<T>(
   env: Record<string, string>,
   answers: (call: Call) => Reply,
   run: () => Promise<T>,
+  /** Answers requests to anything but the database. */
+  other: typeof answerOther = (url) => {
+    throw new Error(`unexpected request to ${url.host}`);
+  },
 ): Promise<{ result: T; calls: Call[] }> {
   const realGet = Deno.env.get;
   const realFetch = globalThis.fetch;
@@ -48,6 +53,7 @@ export async function withFakeDb<T>(
     ...env,
   };
   answer = answers;
+  answerOther = other;
   calls = [];
   Deno.env.get = (name) => allEnv[name];
   globalThis.fetch = fakeFetch;

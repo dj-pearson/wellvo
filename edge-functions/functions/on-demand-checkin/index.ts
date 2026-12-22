@@ -1,6 +1,11 @@
 import { supabaseAdmin } from "../../shared/supabase.ts";
 import { sendPushNotification, buildCheckinPayload } from "../../shared/apns.ts";
 import { sendFCMNotification, buildFCMCheckinPayload } from "../../shared/fcm.ts";
+import { pushToDevices } from "../../shared/alert-fanout.ts";
+import type { ChannelFailure } from "../../shared/alert-fanout.ts";
+import { deactivatePushToken } from "../../shared/push-tokens.ts";
+import { buildPromptLogRow } from "../../shared/escalation-outcome.ts";
+import { logError } from "../../shared/logger.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 
 interface OnDemandRequest {
@@ -91,55 +96,53 @@ export async function handleOnDemandCheckin(req: Request, auth: AuthResult): Pro
     );
   }
 
-  // Send push notification
-  const { data: tokens } = await supabaseAdmin
+  // Send push notification. The request exists by now and escalates on its own
+  // clock, so nothing below turns the answer into an error.
+  const { data: tokens, error: tokenError } = await supabaseAdmin
     .from("push_tokens")
     .select("token, platform")
     .eq("user_id", receiver_id)
     .eq("is_active", true);
 
-  if (tokens?.length) {
+  let failure: ChannelFailure | null;
+  if (tokenError) {
+    failure = { reason: `push token lookup failed: ${tokenError.message}`, retryable: true };
+  } else {
     const displayName = owner?.display_name || "Your family";
     const apnsPayload = buildCheckinPayload(displayName, request.id, "on_demand");
     const fcmPayload = buildFCMCheckinPayload(displayName, request.id, receiver_id, "on_demand");
-
-    const results = await Promise.all(
-      tokens.map((t: { token: string; platform: string }) => {
-        if (t.platform === "android") {
-          return sendFCMNotification(t.token, fcmPayload);
-        }
-        return sendPushNotification(t.token, apnsPayload, {
-          collapseId: `ondemand-${family_id}`,
-        });
-      })
-    );
-
-    // Deactivate expired/invalid tokens
-    for (let i = 0; i < results.length; i++) {
-      const isInvalid =
-        results[i].statusCode === 410 ||
-        results[i].reason === "NOT_FOUND" ||
-        results[i].reason === "UNREGISTERED";
-      if (isInvalid) {
-        await supabaseAdmin
-          .from("push_tokens")
-          .update({ is_active: false })
-          .eq("token", tokens[i].token);
-        console.log(`Deactivated invalid ${tokens[i].platform} token for user ${receiver_id}`);
-      }
-    }
+    ({ failure } = await pushToDevices(
+      tokens ?? [],
+      (t) =>
+        t.platform === "android"
+          ? sendFCMNotification(t.token, fcmPayload)
+          : sendPushNotification(t.token, apnsPayload, { collapseId: `ondemand-${family_id}` }),
+      (t) => deactivatePushToken(t, receiver_id),
+    ));
   }
 
-  // Log notification
-  await supabaseAdmin.from("notification_log").insert({
-    user_id: receiver_id,
-    checkin_request_id: request.id,
-    type: "checkin_reminder",
-    status: "sent",
-  });
+  // The row retry_undelivered_notifications resends from, as for a scheduled
+  // prompt. No dispatch outbox stands behind this call, so losing the row loses
+  // the retries.
+  const { error: logRowError } = await supabaseAdmin
+    .from("notification_log")
+    .insert(buildPromptLogRow(receiver_id, request.id, failure, Date.now()));
+  if (logRowError) {
+    logError("Could not record check-in prompt outcome", logRowError.message, {
+      path: "/on-demand-checkin",
+      userId: receiver_id,
+    });
+  }
 
   return new Response(
-    JSON.stringify({ success: true, request_id: request.id }),
+    JSON.stringify({
+      // The request was created. Shipped apps read these two; whether anyone's
+      // phone got the prompt is device_reached.
+      success: true,
+      request_id: request.id,
+      /** Apple or Google accepted the prompt for at least one device. */
+      device_reached: failure === null,
+    }),
     { headers: { "Content-Type": "application/json" } }
   );
 }

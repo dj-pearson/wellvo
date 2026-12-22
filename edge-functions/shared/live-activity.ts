@@ -14,6 +14,7 @@
 
 import { supabaseAdmin } from "./supabase.ts";
 import { sendLiveActivityUpdate } from "./apns.ts";
+import { isDeadToken } from "./alert-fanout.ts";
 import { logError, logInfo } from "./logger.ts";
 
 interface LiveActivityTokenRow {
@@ -70,12 +71,7 @@ export async function endEscalationLiveActivities(
       const r = results[i];
       // Once an activity ends, its token is gone — a successful end push or an
       // APNs "gone" status both mean we should stop tracking it.
-      const isGone =
-        r.statusCode === 410 ||
-        r.reason === "BadDeviceToken" ||
-        r.reason === "Unregistered" ||
-        r.reason === "ExpiredToken";
-      if (r.success || isGone) {
+      if (r.success || isDeadToken(r)) {
         staleIds.push(rows[i].id);
       } else {
         logError(`Live activity end push failed (family ${familyId}, reason ${r.reason})`, null, {

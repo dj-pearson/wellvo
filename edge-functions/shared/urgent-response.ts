@@ -88,10 +88,10 @@ export function planUrgentAlert(
  * What the receiver's app is told, and whether the escalation stands down.
  *
  * reached: someone in the family has it.
- * retry:   nobody has it, or the owner may not, and another attempt could
- *          succeed. Answered with a 503: installed apps retry on that, and then
- *          tell the receiver it was not sent and to call.
- * nobody:  there was no channel to try. Retrying cannot help, so the check-in is
+ * retry:   nobody has it, or the owner may not. Answered with a 503: installed
+ *          apps retry on that, and then tell the receiver it was not sent and to
+ *          call.
+ * nobody:  the family never had a channel to try. Retrying cannot help, so the check-in is
  *          accepted as before, with `alerted: false`.
  *
  * In the last two the pending request stays open, so escalation goes on.
@@ -100,7 +100,7 @@ export type UrgentOutcome = "reached" | "retry" | "nobody";
 
 export function urgentOutcome(facts: {
   reached: number;
-  /** A send or lookup failed in a way that may not repeat. */
+  /** A send or lookup failed, or the channels the family had are all dead. */
   retryable: boolean;
   /** The owner or the viewers could not be read, so someone may be missing. */
   recipientsUnknown: boolean;
