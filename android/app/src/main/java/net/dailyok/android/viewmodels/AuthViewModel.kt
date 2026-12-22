@@ -487,6 +487,29 @@ class AuthViewModel @Inject constructor(
         }
     }
 
+    /** Deletes the account and signs out. On failure, `errorMessage` says so. */
+    fun deleteAccount() {
+        if (_uiState.value.isLoading) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
+            try {
+                authService.deleteAccount()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    errorMessage = "Your account was not deleted. Check your connection and try again."
+                )
+                return@launch
+            }
+            biometricService.reset()
+            pushNotificationService.onSignedOut()
+            resetSessionState()
+            _uiState.value = AuthUiState()
+        }
+    }
+
     // MARK: - Biometric
 
     fun checkBiometricSetupPrompt() {

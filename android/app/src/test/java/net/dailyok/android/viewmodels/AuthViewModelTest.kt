@@ -93,6 +93,22 @@ class AuthViewModelTest {
     }
 
     @Test
+    fun `a failed account deletion says so, and a later one signs out`() = runTest {
+        val vm = createViewModel()
+        coEvery { authService.deleteAccount() } throws DailyOKError.Network()
+        vm.deleteAccount()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.errorMessage!!.startsWith("Your account was not deleted."))
+        assertFalse(vm.uiState.value.isLoading)
+
+        coEvery { authService.deleteAccount() } returns Unit
+        vm.deleteAccount()
+        advanceUntilIdle()
+        assertEquals(AuthUiState(), vm.uiState.value)
+        assertEquals(Membership.Resolving, vm.membership.value)
+    }
+
+    @Test
     fun `sendOTP with invalid phone sets error`() = runTest {
         val vm = createViewModel()
         vm.updatePhoneNumber("123") // too short

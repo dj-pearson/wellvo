@@ -84,7 +84,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import net.dailyok.android.ui.components.AmbientBackground
 import net.dailyok.android.ui.components.AmbientTone
 import net.dailyok.android.ui.components.GlassCard
-import net.dailyok.android.ui.screens.onboarding.FirstReceiverWalkthroughSheet
+import net.dailyok.android.ui.screens.onboarding.FirstReceiverWalkthrough
+import net.dailyok.android.ui.screens.onboarding.OWNER_SETUP_AVAILABLE
 import net.dailyok.android.ui.theme.DailyOKElevation
 import net.dailyok.android.ui.theme.DailyOKGlass
 import net.dailyok.android.ui.theme.DailyOKGlassStyle
@@ -245,8 +246,9 @@ fun DashboardScreen(
                     // Auto-present the walkthrough once when the owner lands on
                     // an empty Dashboard for the first time. The CTA below stays
                     // available for re-opens after dismissal.
+                    val canWalkThrough = OWNER_SETUP_AVAILABLE && !isViewer
                     LaunchedEffect(Unit) {
-                        if (!isViewer) {
+                        if (canWalkThrough) {
                             val prefs = context.getSharedPreferences(
                                 "dailyok_prefs",
                                 android.content.Context.MODE_PRIVATE
@@ -259,7 +261,7 @@ fun DashboardScreen(
                         }
                     }
                     EmptyState(
-                        showCta = !isViewer,
+                        showCta = canWalkThrough,
                         onGetStarted = { showWalkthrough = true }
                     )
                 }
@@ -318,7 +320,7 @@ fun DashboardScreen(
     }
 
     if (showWalkthrough) {
-        FirstReceiverWalkthroughSheet(
+        FirstReceiverWalkthrough(
             viewModel = familyViewModel,
             onDismiss = { showWalkthrough = false },
             onInviteSent = { viewModel.loadDashboard(userId) }
@@ -334,7 +336,8 @@ private fun EmptyState(
     net.dailyok.android.ui.components.EmptyStateView(
         icon = Icons.Default.PersonAdd,
         title = "Add Your First Family Member",
-        body = "We'll walk you through it — takes about a minute.",
+        body = if (showCta) "We'll walk you through it — takes about a minute."
+            else stringResource(R.string.dashboard_no_receivers_body),
         primaryActionLabel = if (showCta) stringResource(R.string.onboarding_get_started) else null,
         onPrimaryAction = if (showCta) onGetStarted else null
     )

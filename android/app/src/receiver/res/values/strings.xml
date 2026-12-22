@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shown when someone tries to start a family in the receiver-only app -->
+    <string name="waitlist_title">You can\'t start a family on Android yet</string>
+    <string name="waitlist_body">This app is for joining a family that is already set up. For now, starting one takes an iPhone or iPad. If someone in your family has one, they can set it up and invite you.</string>
+    <string name="waitlist_offer">Want to know when Android can do it? Join the waitlist.</string>
+    <string name="waitlist_contact">We\'ll use the email or phone number on your account to tell you about this, and nothing else.</string>
+    <string name="waitlist_join">Join the waitlist</string>
+    <string name="waitlist_joining">Joining...</string>
+    <string name="waitlist_joined_title">You\'re on the waitlist</string>
+    <string name="waitlist_joined_body">We\'ll contact you when you can start a family on Android.</string>
+    <string name="waitlist_failed">You\'re not on the waitlist yet. Check your connection and try again.</string>
+    <string name="waitlist_back">Back</string>
+</resources>

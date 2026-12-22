@@ -26,7 +26,9 @@ import net.dailyok.android.data.models.UrgentState
 import net.dailyok.android.network.ApiService
 import net.dailyok.android.services.BackgroundReporting
 import net.dailyok.android.services.CheckInService
+import net.dailyok.android.services.FamilyService
 import net.dailyok.android.services.OfflineCheckInService
+import net.dailyok.android.services.UrgentContacts
 import net.dailyok.android.testing.FakeBackend
 import net.dailyok.android.testing.FakeBackend.Companion.json
 import org.junit.After
@@ -77,6 +79,10 @@ class ReceiverCheckInTest {
         }
     }
     private val background = mockk<BackgroundReporting>(relaxed = true)
+    private val storage = mockk<net.dailyok.android.util.SecureStorage>(relaxed = true) {
+        every { load(any()) } returns null
+    }
+    private val contacts = UrgentContacts(FamilyService(backend.client, ApiService(backend.client)), storage)
     private val pending = MutableStateFlow(0)
     private val checkInService = CheckInService(backend.client, ApiService(backend.client))
     private val offline = mockk<OfflineCheckInService>(relaxed = true) {
@@ -103,7 +109,7 @@ class ReceiverCheckInTest {
          "geofence_radius_meters":500,"location_alert_enabled":false,"receiver_mode":"standard",
          "schedule_paused":false,$schedule}"""
 
-    private fun viewModel() = ReceiverViewModel(backend.client, checkInService, offline, mockk(relaxed = true), background)
+    private fun viewModel() = ReceiverViewModel(backend.client, checkInService, offline, mockk(relaxed = true), background, contacts)
         .also { it.await { state -> !state.isLoading } }
 
     private fun ReceiverViewModel.await(until: (ReceiverUiState) -> Boolean): ReceiverUiState = runBlocking {
@@ -373,6 +379,81 @@ class ReceiverCheckInTest {
         viewModel.await { it.urgent is UrgentState.Sent }
 
         assertEquals("sos", sent().last()["kid_response_type"]?.jsonPrimitive?.content)
+    }
+
+    private fun ReceiverViewModel.ask(kind: UrgentKind): UrgentState {
+        sendUrgentRequest(kind)
+        return await { it.urgent !is UrgentState.Idle && it.urgent !is UrgentState.Sending }.urgent
+    }
+
+    @Test
+    fun `asking for a call before today's check-in reaches the family`() {
+        onRespond = { json("""{"success":true,"alerted":true}""") }
+        val viewModel = viewModel()
+
+        assertEquals(UrgentState.Sent(UrgentKind.CallMe), viewModel.ask(UrgentKind.CallMe))
+
+        assertEquals("call_me", sent().single()["response_type"]?.jsonPrimitive?.content)
+        assertFalse("it is not an I'm OK", viewModel.uiState.value.hasCheckedInToday)
+    }
+
+    @Test
+    fun `help asked for while the screen loads is still sent`() {
+        onRespond = { json("""{"success":true,"alerted":true}""") }
+        checkins = checkedIn
+        val gate = CompletableDeferred<Unit>()
+        holdRequests = gate
+        val viewModel = ReceiverViewModel(backend.client, checkInService, offline, mockk(relaxed = true), background, contacts)
+
+        assertEquals(UrgentState.Sent(UrgentKind.NeedHelp), viewModel.ask(UrgentKind.NeedHelp))
+        assertEquals("f1", sent().single()["family_id"]?.jsonPrimitive?.content)
+
+        gate.complete(Unit)
+        assertTrue("the rest of the screen loads too", viewModel.await { it.hasCheckedInToday }.hasCheckedInToday)
+    }
+
+    @Test
+    fun `help asked for after loading failed is sent once there is a connection`() {
+        onRespond = { json("""{"success":true,"alerted":true}""") }
+        serverDown = true
+        val viewModel = viewModel()
+        assertNotNull(viewModel.uiState.value.errorMessage)
+
+        assertEquals(UrgentState.NotSent(UrgentKind.NeedHelp, UrgentFailure.Failed), viewModel.ask(UrgentKind.NeedHelp))
+        every { offline.hasNetworkConnectivity() } returns false
+        viewModel.dismissUrgentResult()
+        assertEquals(UrgentState.NotSent(UrgentKind.NeedHelp, UrgentFailure.Offline), viewModel.ask(UrgentKind.NeedHelp))
+        assertTrue(sent().isEmpty())
+
+        serverDown = false
+        viewModel.dismissUrgentResult()
+        assertEquals(UrgentState.Sent(UrgentKind.NeedHelp), viewModel.ask(UrgentKind.NeedHelp))
+    }
+
+    @Test
+    fun `a sent result is put away before asking again, an unsent one is not`() {
+        onRespond = { json("""{"success":true,"alerted":true}""") }
+        val viewModel = viewModel()
+        viewModel.ask(UrgentKind.CallMe)
+
+        viewModel.refresh()
+        assertTrue("just sent", viewModel.uiState.value.urgent is UrgentState.Sent)
+        viewModel.clearSentRequest()
+        assertEquals(UrgentState.Idle, viewModel.uiState.value.urgent)
+
+        onRespond = { json("""{"alerted":false}""", 403) }
+        val failed = viewModel.ask(UrgentKind.CallMe)
+        viewModel.clearSentRequest()
+        assertEquals(failed, viewModel.uiState.value.urgent)
+    }
+
+    @Test
+    fun `the family's number is there to call`() {
+        assertNull("no number known", viewModel().uiState.value.urgentContact)
+
+        every { storage.load("urgent_contact_r1") } returns """{"name":"Sam","phone":"+12125550100"}"""
+        serverDown = true
+        assertEquals("Sam", viewModel().uiState.value.urgentContact?.name)
     }
 
     @Test

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Owner onboarding -->
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_step_counter">Step %1$d of %2$d</string>
+    <string name="onboarding_welcome_title">Welcome to Daily OK</string>
+    <string name="onboarding_welcome_body">Daily OK helps families stay connected with a simple daily check-in. Set up your family, invite your loved ones, and get peace of mind with just one tap.</string>
+    <string name="onboarding_user_type_title">Who are you checking in on?</string>
+    <string name="onboarding_user_type_subtitle">This helps us tailor your experience</string>
+    <string name="onboarding_family_name_title">Name your family group</string>
+    <string name="onboarding_family_name_subtitle">This is how your family will appear in the app</string>
+    <string name="onboarding_plan_title">Choose your plan</string>
+    <string name="onboarding_plan_subtitle">You can change this anytime</string>
+    <string name="onboarding_invite_title">Invite your first receiver</string>
+    <string name="onboarding_invite_subtitle">They\'ll get a text with instructions to join</string>
+    <string name="onboarding_checkin_time_label">Daily check-in time</string>
+    <string name="onboarding_notifications_title">Stay in the loop</string>
+    <string name="onboarding_notifications_body">Enable notifications so you\'ll know right away when your receiver checks in — or if they miss a check-in and need a follow-up.</string>
+    <string name="onboarding_complete_title">You\'re all set!</string>
+    <string name="onboarding_complete_body">Your family group is ready. You can invite more receivers and manage settings from your dashboard.</string>
+
+    <!-- Plan Names & Features -->
+    <!-- Note: most plan_* entries below are defined for future i18n use.
+         The SubscriptionScreen currently hardcodes pricing and feature
+         strings; keep these in sync if you switch to stringResource. -->
+    <string name="plan_caregiver">Caregiver</string>
+    <string name="plan_family">Family</string>
+    <string name="plan_family_plus">Family+</string>
+    <string name="plan_caregiver_price_monthly">$3.99/mo</string>
+    <string name="plan_caregiver_price_yearly">$29.99/yr</string>
+    <string name="plan_family_price_monthly">$6.99/mo</string>
+    <string name="plan_family_price_yearly">$49.99/yr</string>
+    <string name="plan_family_plus_price_monthly">$9.99/mo</string>
+    <string name="plan_family_plus_price_yearly">$79.99/yr</string>
+    <string name="plan_feature_1_receiver">1 Receiver</string>
+    <string name="plan_feature_3_viewers">Up to 3 Viewers</string>
+    <string name="plan_feature_on_demand_checkins">Daily + on-demand check-ins</string>
+    <string name="plan_feature_full_escalation">Full escalation chain</string>
+    <string name="plan_feature_90_day_history">90-day history</string>
+    <string name="plan_feature_3_receivers">Up to 3 Receivers</string>
+    <string name="plan_feature_5_viewers">Up to 5 Viewers</string>
+    <string name="plan_feature_everything_caregiver">Everything in Caregiver</string>
+    <string name="plan_feature_mood_tracking">Mood tracking</string>
+    <string name="plan_feature_pattern_alerts">Pattern alerts</string>
+    <string name="plan_feature_clinician_pdf">Clinician PDF export</string>
+    <string name="plan_feature_1_year_history">1-year history</string>
+    <string name="plan_feature_6_receivers">Up to 6 Receivers</string>
+    <string name="plan_feature_10_viewers">Up to 10 Viewers</string>
+    <string name="plan_feature_everything_family">Everything in Family</string>
+    <string name="plan_feature_critical_alerts">Critical Alerts (bypass DND)</string>
+    <string name="plan_feature_unlimited_history">Unlimited history</string>
+    <string name="plan_feature_priority_support">Priority support</string>
+    <string name="plan_feature_kid_mode">Kid mode</string>
+    <string name="plan_current">Current Plan</string>
+    <string name="plan_upgrade">Upgrade</string>
+    <string name="plan_subscribe">Subscribe</string>
+    <string name="plan_monthly">Monthly</string>
+    <string name="plan_yearly_save">Yearly (save up to 37%)</string>
+    <string name="plan_choose_title">Choose Your Plan</string>
+    <string name="plan_product_unavailable">Product not available. Please try again.</string>
+    <string name="plan_welcome">Welcome to %1$s!</string>
+    <string name="plan_already_owned">You already own this subscription.</string>
+    <string name="plan_purchase_failed">Purchase failed.</string>
+    <string name="plan_manage">Manage Subscription</string>
+    <string name="plan_restored">Purchases restored.</string>
+    <string name="plan_restore_failed">Failed to restore purchases.</string>
+    <string name="plan_restore">Restore Purchases</string>
+</resources>

@@ -15,7 +15,8 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Two flavours, so every test runs four times.
+    timeout-minutes: 35
 
     defaults:
       run:
@@ -76,14 +77,22 @@ jobs:
       - name: Run unit tests
         run: ./gradlew test --no-daemon
 
-      - name: Build debug APK
+      - name: Build debug APKs (full and receiver)
         run: ./gradlew assembleDebug --no-daemon
 
-      - name: Upload debug APK
+      # The bundle Google Play gets, minified. Signed with the debug key: this checks
+      # that it builds, and Play would reject it.
+      - name: Build receiver release bundle
+        run: ./gradlew bundleReceiverRelease -PtestRelease=true --no-daemon
+
+      - name: Upload debug APKs
         uses: actions/upload-artifact@v4
         with:
           name: dailyok-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            android/app/build/outputs/apk/full/debug/app-full-debug.apk
+            android/app/build/outputs/apk/receiver/debug/app-receiver-debug.apk
+          if-no-files-found: error
           retention-days: 7
 
       - name: Upload test results

@@ -1,5 +1,6 @@
 import java.util.List;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /** What a real release build can't do without. Used by app/build.gradle.kts. */
@@ -13,7 +14,16 @@ public final class ReleaseConfig {
         "SUPABASE_URL", "SUPABASE_ANON_KEY"
     );
 
+    /** Every flavour's release tasks, and the flavourless names Gradle used before. */
+    private static final Pattern PACKAGES_RELEASE =
+        Pattern.compile("minify\\w*ReleaseWithR8|package\\w*Release(Bundle|UniversalApk)?");
+
     private ReleaseConfig() {}
+
+    /** Whether a task of the app module makes a release APK or bundle. */
+    public static boolean packagesRelease(String taskName) {
+        return PACKAGES_RELEASE.matcher(taskName).matches();
+    }
 
     /** Names of the required values that are absent, blank or still a placeholder. */
     public static List<String> missing(Function<String, String> lookup) {
