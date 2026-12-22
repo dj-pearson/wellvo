@@ -20,13 +20,11 @@ for (const varName of REQUIRED_ENV_VARS) {
 
 const PORT = parseInt(Deno.env.get("PORT") || "9000"); // Optional, defaults to 9000
 
-// Baked into the image by the Dockerfile; null when the build did not set it.
-const BUILD_COMMIT = Deno.env.get("BUILD_COMMIT")?.trim() || null;
-
 // Import auth
 import { verifyRequest, type AuthResult } from "./shared/auth.ts";
 import { checkRateLimit, checkServiceRoleRateLimit, PG_CRON_ROUTES } from "./shared/rate-limiter.ts";
 import { logInfo, logError, withRequestLogging } from "./shared/logger.ts";
+import { buildCommit } from "./shared/build-commit.ts";
 import { isBelowMinimum, forceUpdatePayload } from "./shared/config.ts";
 import { initSentry } from "./shared/sentry.ts";
 
@@ -59,6 +57,8 @@ import { handleAdminSocial } from "./functions/admin-social/index.ts";
 import { handleGenerateNextArticle } from "./functions/generate-next-article/index.ts";
 import { handleIngestMetrics } from "./functions/ingest-metrics/index.ts";
 import { handleSendDigest } from "./functions/send-digest/index.ts";
+
+const BUILD_COMMIT = buildCommit((name) => Deno.env.get(name));
 
 type FunctionHandler = (req: Request, auth: AuthResult) => Promise<Response>;
 
