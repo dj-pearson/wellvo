@@ -4776,3 +4776,18 @@ background, offline queue without network lookups, stale reminders).
   Combined after merge: deno 70 passed; 57 migrations applied, 2 SQL test files
   ok; release scripts ok; gradle test assembleDebug ok.
   Added TOP-019 (edge image gate), TOP-020 (Android signals), TOP-021 (grants).
+
+================================================================================
+2026-12-22 - Top-ten loop, wave 2
+================================================================================
+
+  TOP-006: DONE - failed alerts retried, logged truthfully, viewers sooner (00057)
+  TOP-019: DONE - Deno 2.9.9 image passes the Trivy gate; deploy checks commit
+  TOP-005: BUILT - iOS help button; waiting on iOS Tests
+  TOP-007: BUILT - App Store transaction checks (00058); waiting on iOS Tests
+  Review caught: a stale 'sent' screen on a new help request; Undo deleting a
+  help request; a renewal switching off a paid receiver; a double prompt after
+  snooze; deploys that would have failed on a null commit.
+  Merge caught: TOP-007 did not type-check on TOP-019's Deno. Fixed.
+  Combined: deno 151 passed; 59 migrations applied, 4 SQL test files ok.
+  Added TOP-022 (honest on-demand check-in, dead tokens).

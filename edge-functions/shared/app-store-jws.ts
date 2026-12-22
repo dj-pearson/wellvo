@@ -106,7 +106,8 @@ export async function verifyAppStoreTransaction(
   const leafKey = verifyAppleChain(header.x5c, signedDate, root);
   const key = await crypto.subtle.importKey(
     "spki",
-    leafKey,
+    // Copied so the type is ArrayBuffer-backed, which WebCrypto requires.
+    new Uint8Array(leafKey),
     { name: "ECDSA", namedCurve: "P-256" },
     false,
     ["verify"],
@@ -114,7 +115,7 @@ export async function verifyAppStoreTransaction(
   const signed = await crypto.subtle.verify(
     { name: "ECDSA", hash: "SHA-256" },
     key,
-    decodePart(parts[2]),
+    new Uint8Array(decodePart(parts[2])),
     new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
   );
   if (!signed) throw new AppStoreJwsError("bad_signature", "payload signature does not match");

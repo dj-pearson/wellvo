@@ -62,7 +62,7 @@ async function rejects(reason: string, attempt: () => Promise<unknown>) {
 }
 
 Deno.test("the pinned root is the Apple Root CA - G3 that Apple publishes", async () => {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", APPLE_ROOT_CA_G3));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(APPLE_ROOT_CA_G3)));
   assertEquals(Buffer.from(digest).toString("hex"), APPLE_ROOT_CA_G3_SHA256);
 });
 
@@ -203,7 +203,7 @@ Deno.test("no certificate with a changed byte is accepted", () => {
   for (const position of [0, 1]) {
     const original = Buffer.from(x5c[position], "base64");
     for (let i = 0; i < original.length; i += 5) {
-      const changed = Buffer.from(original);
+      const changed = Buffer.from(new Uint8Array(original));
       changed[i] ^= 0x01;
       const bad = [...x5c];
       bad[position] = changed.toString("base64");

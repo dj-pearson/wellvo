@@ -14,19 +14,21 @@ export const LEAF_OID = "1.2.840.113635.100.6.11.1";
 const day = 24 * 60 * 60 * 1000;
 export const daysFromNow = (days: number) => new Date(Date.now() + days * day);
 
-function der(tag: number, ...content: (Uint8Array | number[])[]): Buffer {
-  const body = Buffer.concat(content.map((c) => Buffer.from(c)));
+const text = (value: string) => new TextEncoder().encode(value);
+
+function der(tag: number, ...content: (Uint8Array | number[])[]): Uint8Array {
+  const body = content.flatMap((c) => [...c]);
   const length = body.length < 0x80
     ? [body.length]
     : body.length < 0x100
     ? [0x81, body.length]
     : [0x82, body.length >> 8, body.length & 0xff];
-  return Buffer.concat([Buffer.from([tag, ...length]), body]);
+  return Uint8Array.from([tag, ...length, ...body]);
 }
 const seq = (...content: Uint8Array[]) => der(0x30, ...content);
 
-function oid(text: string): Buffer {
-  const [first, second, ...rest] = text.split(".").map(Number);
+function oid(dotted: string): Uint8Array {
+  const [first, second, ...rest] = dotted.split(".").map(Number);
   const bytes = [first * 40 + second];
   for (const n of rest) {
     const group = [n & 0x7f];
@@ -36,8 +38,8 @@ function oid(text: string): Buffer {
   return der(0x06, bytes);
 }
 
-const name = (cn: string) => seq(der(0x31, seq(oid("2.5.4.3"), der(0x0c, Buffer.from(cn)))));
-const time = (date: Date) => der(0x18, Buffer.from(date.toISOString().replace(/[-:T]|\.\d+/g, "")));
+const name = (cn: string) => seq(der(0x31, seq(oid("2.5.4.3"), der(0x0c, text(cn)))));
+const time = (date: Date) => der(0x18, text(date.toISOString().replace(/[-:T]|\.\d+/g, "")));
 const extension = (id: string, value: Uint8Array, critical = false) =>
   seq(oid(id), ...(critical ? [der(0x01, [0xff])] : []), der(0x04, value));
 
@@ -131,7 +133,7 @@ export async function signTransaction(
   }`;
   const key = await crypto.subtle.importKey(
     "pkcs8",
-    chain.leaf.key.export({ format: "der", type: "pkcs8" }) as unknown as Uint8Array,
+    new Uint8Array(chain.leaf.key.export({ format: "der", type: "pkcs8" }) as unknown as Uint8Array),
     { name: "ECDSA", namedCurve: "P-256" },
     false,
     ["sign"],
