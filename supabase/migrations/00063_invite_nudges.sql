@@ -144,7 +144,10 @@ BEGIN
     IF v_family.id IS NULL
        OR v_invite.role <> 'receiver'
        OR v_invite.used_by IS NOT NULL
-       OR v_invite.expires_at <= NOW()
+       -- Expired, cancelled or replaced. The apps and the server close an invite
+       -- by writing their own clock here, which can be ahead of ours. One that is
+       -- still open has at least 3 days left while it can be reminded about.
+       OR v_invite.expires_at <= NOW() + INTERVAL '1 day'
        OR v_family.mode = 'solo'
        OR NOT subscription_allows_checkins(v_family.subscription_status, v_family.subscription_expires_at)
        -- redeem_invite would answer limit_reached.

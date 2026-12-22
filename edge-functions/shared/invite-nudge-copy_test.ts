@@ -14,6 +14,16 @@ Deno.test("only the 72 hour push offers the setup code", () => {
   for (const { title, body } of [first, last]) assert(!(title + body).includes("ab12"));
 });
 
+// Android lists no open invites and cannot cancel one: its Family tab only invites anew.
+Deno.test("owners are sent only to what every installed app has", () => {
+  assertStringIncludes(ownerPush(invite, 24).body, "invite them again from the Family tab");
+  for (const stage of [24, 72] as const) {
+    const words = ownerEmail(invite, stage).paragraphs.join("\n");
+    assertStringIncludes(words, "you can ignore this");
+    assert(!words.includes("cancel") || words.includes("On an iPhone you can also cancel"), words);
+  }
+});
+
 Deno.test("both owner emails carry the working link, and the last one leads with the code", () => {
   for (const stage of [24, 72] as const) {
     assertStringIncludes(ownerEmail(invite, stage).paragraphs.join("\n"), LINK);

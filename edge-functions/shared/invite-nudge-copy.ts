@@ -22,7 +22,11 @@ function link(invite: NudgedInvite): string {
     : `https://dailyok.net/invite/${invite.token}`;
 }
 
-/** At 72 hours the link has not worked twice, so offer the code to read out. */
+/**
+ * Android's Family tab does not list open invites, so "invite them again" is all
+ * that every installed app can do. At 72 hours the link has not worked twice, so
+ * offer the code to read out.
+ */
 export function ownerPush(invite: NudgedInvite, stage: 24 | 72): { title: string; body: string } {
   const name = receiverName(invite);
   const title = `${name} hasn't set up Daily OK yet`;
@@ -31,7 +35,7 @@ export function ownerPush(invite: NudgedInvite, stage: 24 | 72): { title: string
       title,
       body: `A call may help. Get the app open on their phone together, then read out this setup code: ${invite.pairing_code}`,
     }
-    : { title, body: "Your invite still works. Open the Family tab to send it again." };
+    : { title, body: "Your invite still works. Ask them to open your text, or invite them again from the Family tab." };
 }
 
 /** Says no date and nothing else that a retry would word differently. */
@@ -54,7 +58,8 @@ export function ownerEmail(invite: NudgedInvite, stage: 24 | 72): EmailContent {
         ]
         : ["Text this to them again, from your own phone:"]),
       ...toSend,
-      "If they have already decided against it, cancel the invite in the app under Family.",
+      "If they have already decided against it, you can ignore this. " +
+      "On an iPhone you can also cancel the invite in the app, under Family.",
     ],
   };
 }

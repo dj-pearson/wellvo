@@ -123,7 +123,7 @@ END $$;
 DO $$
 DECLARE v_family UUID; v UUID; v_user UUID; v_case TEXT;
 BEGIN
-    FOREACH v_case IN ARRAY ARRAY['none', 'redeemed', 'joined by phone', 'joined then left us', 'cancelled', 'full', 'solo', 'lapsed'] LOOP
+    FOREACH v_case IN ARRAY ARRAY['none', 'redeemed', 'joined by phone', 'joined then left us', 'cancelled', 'cancelled by a fast clock', 'full', 'solo', 'lapsed'] LOOP
         v_family := pg_temp.family(12, 2);
         v := pg_temp.invite(v_family, '24 hours', '+1 (555) 010-0001');
         PERFORM pg_temp.is(v_case || ', before', pg_temp.run(v), '24');
@@ -139,6 +139,9 @@ BEGIN
                 DELETE FROM auth.users WHERE id = v_user;
                 ASSERT (SELECT used_by IS NULL FROM invite_tokens WHERE id = v), 'no trace of the user';
             WHEN 'cancelled' THEN UPDATE invite_tokens SET expires_at = NOW() WHERE id = v;
+            -- The iPhone app cancels with the phone's own clock, and a re-send
+            -- with the server's: either can be ahead of the database.
+            WHEN 'cancelled by a fast clock' THEN UPDATE invite_tokens SET expires_at = NOW() + INTERVAL '10 minutes' WHERE id = v;
             WHEN 'full' THEN
                 INSERT INTO family_members (family_id, user_id, role, status)
                 SELECT v_family, pg_temp.person(), 'receiver', 'active' FROM generate_series(1, 2);
@@ -146,6 +149,7 @@ BEGIN
             WHEN 'lapsed' THEN UPDATE families SET subscription_status = 'expired' WHERE id = v_family;
         END CASE;
         PERFORM pg_temp.is(v_case || ', retry', pg_temp.start(v, 24), CASE v_case WHEN 'none' THEN 'send' ELSE 'not_waiting' END);
+        ASSERT v_case NOT LIKE 'cancelled%' OR (SELECT expires_at <= NOW() + INTERVAL '10 minutes' FROM invite_tokens WHERE id = v), 'a cancelled invite is not revived';
         PERFORM pg_temp.age(v, '48 hours');
         PERFORM pg_temp.is(v_case || ', 48 hours', pg_temp.run(v), CASE v_case WHEN 'none' THEN '24,48' ELSE '24' END);
         PERFORM pg_temp.is(v_case || ', text', pg_temp.start(v, 48), CASE v_case WHEN 'none' THEN 'send' ELSE 'not_waiting' END);
