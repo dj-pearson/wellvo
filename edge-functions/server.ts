@@ -34,6 +34,7 @@ import { verifyRequest, type AuthResult } from "./shared/auth.ts";
 import { checkRateLimit, checkServiceRoleRateLimit, PG_CRON_ROUTES } from "./shared/rate-limiter.ts";
 import { logInfo, logError, withRequestLogging } from "./shared/logger.ts";
 import { buildCommit } from "./shared/build-commit.ts";
+import { healthReport } from "./shared/health.ts";
 import { isBelowMinimum, forceUpdatePayload } from "./shared/config.ts";
 import { reportEmailConfig } from "./shared/email.ts";
 import { initSentry } from "./shared/sentry.ts";
@@ -56,6 +57,7 @@ import { handleAppStoreNotifications } from "./functions/app-store-notifications
 import { handleSubscriptionWebhook } from "./functions/subscription-webhook/index.ts";
 import { handleInviteReceiver } from "./functions/invite-receiver/index.ts";
 import { handleInviteNudge } from "./functions/invite-nudge/index.ts";
+import { handleMemberLeft } from "./functions/member-left/index.ts";
 import { handleFamilyViewers } from "./functions/family-viewers/index.ts";
 import { handleSubscriptionCancellation } from "./functions/subscription-cancellation/index.ts";
 import { handleConfirmDelivery } from "./functions/confirm-delivery/index.ts";
@@ -63,6 +65,7 @@ import { handleReportLocation } from "./functions/report-location/index.ts";
 import { handleHeartbeat } from "./functions/heartbeat/index.ts";
 import { handleAutoJoin } from "./functions/auto-join/index.ts";
 import { handleRedeemCode } from "./functions/redeem-code/index.ts";
+import { handlePreviewInvite } from "./functions/preview-invite/index.ts";
 import { handleLinkAppleId } from "./functions/link-apple-id/index.ts";
 import { handleAdminMetrics } from "./functions/admin-metrics/index.ts";
 import { handleAdminUsers } from "./functions/admin-users/index.ts";
@@ -119,6 +122,7 @@ const routes: Record<string, FunctionHandler> = {
   "/subscription-webhook": handleSubscriptionWebhook,
   "/invite-receiver": handleInviteReceiver,
   "/invite-nudge": handleInviteNudge,
+  "/member-left": handleMemberLeft,
   "/family-viewers": handleFamilyViewers,
   "/subscription-cancellation": handleSubscriptionCancellation,
   "/confirm-delivery": handleConfirmDelivery,
@@ -126,6 +130,7 @@ const routes: Record<string, FunctionHandler> = {
   "/heartbeat": handleHeartbeat,
   "/auto-join": handleAutoJoin,
   "/redeem-code": handleRedeemCode,
+  "/preview-invite": handlePreviewInvite,
   "/link-apple-id": handleLinkAppleId,
   "/admin-metrics": handleAdminMetrics,
   "/admin-users": handleAdminUsers,
@@ -209,7 +214,7 @@ async function handler(req: Request): Promise<Response> {
 
   // Health check (no auth required)
   if (path === "/health") {
-    return jsonWithCors({ status: "ok", service: "dailyok-edge-functions", commit: BUILD_COMMIT }, 200, req);
+    return jsonWithCors(healthReport(BUILD_COMMIT), 200, req);
   }
 
   // Are prompts still going out? Separate from /health, which decides whether

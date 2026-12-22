@@ -46,10 +46,14 @@ final class ReceiverViewModel: ObservableObject {
     @Published var lastCheckIn: CheckIn?
     /// A failed CHECK-IN. The home screen pairs it with "Try Again", which
     /// checks in — so only check-in failures may set it.
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     /// A failed snooze or undo. Shown without a retry button: "Try Again" on a
     /// failed snooze used to check the receiver in.
-    @Published var actionMessage: String?
+    @Published var actionMessage: String? {
+        didSet { ReviewPromptService.noteError(actionMessage) }
+    }
     /// Today's check-in is saved on this phone but not yet sent (offline). The
     /// home screen says so instead of "Your family has been notified".
     @Published var checkInSavedOffline = false
@@ -90,9 +94,13 @@ final class ReceiverViewModel: ObservableObject {
     @Published var isUndoing = false
 
     /// Where the receiver's "I need help" / "Call me" request stands.
-    @Published var urgentState: UrgentRequestState = .idle
+    @Published var urgentState: UrgentRequestState = .idle {
+        didSet { if urgentState != .idle { ReviewPromptService.shared.recordTrouble(.helpRequest) } }
+    }
     /// Who to phone if that request does not get through.
     @Published var urgentContact: UrgentContact?
+    /// The week as last loaded, for the rating prompt. nil when it couldn't be read.
+    private var loadedReviewWeek: ReviewWeek?
     private var urgentSentAt: Date?
     /// How long "sent" may stay up before the choices come back.
     static let urgentSentDisplaySeconds: TimeInterval = 10 * 60
@@ -172,6 +180,7 @@ final class ReceiverViewModel: ObservableObject {
     }
 
     private func performLoadStatus(answersBefore: Int) async {
+        loadedReviewWeek = nil
         guard let family = try? await FamilyService.shared.getFamily() else {
             // Offline (or the lookup failed): keep the check-in button working.
             // Without a familyId, performCheckIn returned silently — the button
@@ -275,6 +284,14 @@ final class ReceiverViewModel: ObservableObject {
                 isoTimestamps: isoTimestamps, expectedPerDay: expectedPerDay, calendar: cal)
             consistencyPercent = Streaks.consistencyPercent(
                 isoTimestamps: isoTimestamps, expectedPerDay: expectedPerDay, windowDays: 7, calendar: cal)
+            let schedule = Streaks.scheduleConsistency(
+                isoTimestamps: isoTimestamps, scheduledWeekdays: receiverSettings?.scheduledWeekdays, calendar: cal)
+            loadedReviewWeek = ReviewWeek(
+                streakDays: streakDays,
+                scheduledDays: schedule.scheduledDays,
+                checkedInDays: schedule.checkedInDays,
+                askedForHelp: ReviewWeek.askedForHelp(in: history)
+            )
         }
 
         // (Re)schedule or clear the local fallback reminder safety net.
@@ -759,6 +776,29 @@ final class ReceiverViewModel: ObservableObject {
         }
 
         isCheckingIn = false
+    }
+
+    // MARK: - App Store rating
+
+    /// Today's check-in is made and can't be undone any more, and nobody is waiting
+    /// for another one.
+    var isCheckInFinished: Bool {
+        hasCheckedInToday && !isCheckingIn && !isUndoing && undoableUntil == nil
+            && !hasPendingRequest && openRequest == nil
+    }
+
+    func isGoodReviewMoment(for audience: ReviewAudience) -> Bool {
+        guard errorMessage == nil, actionMessage == nil, urgentState == .idle,
+              !isOffline, !checkInSavedOffline, var week = loadedReviewWeek else { return false }
+        week.checkInUnfinished = !isCheckInFinished
+        return ReviewPromptService.shared.isGoodMoment(for: audience, weeks: [week])
+    }
+
+    /// Looks once more, now at the whole week's requests. False when they can't be read.
+    func confirmReviewMoment(for audience: ReviewAudience) async -> Bool {
+        guard isGoodReviewMoment(for: audience), let familyId else { return false }
+        guard let missed = try? await ReviewEvidence.missedThisWeek(familyId: familyId), !missed else { return false }
+        return isGoodReviewMoment(for: audience)
     }
 
     // MARK: - I need help / Call me

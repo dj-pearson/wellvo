@@ -117,7 +117,7 @@ None of this can be done from the repo. In order:
    - Privacy policy: https://dailyok.net/privacy
    - App access: a test receiver account and how to sign in, or the review can't get past the first screen.
    - Ads: none.
-   - Data safety: name, email, phone number, location (approximate and precise, only when the family turns it on), check-ins, moods, push token, app activity, and joining the Android waitlist. Encrypted in transit; people can delete their account in the app (the three-dot menu, or the first screen after sign-in). Play also asks for a web page about deletion: https://dailyok.net/support has the answer.
+   - Data safety: name, email, phone number, location (approximate and precise, only when the family turns it on), check-ins, moods, push token, app activity, and joining the Android waitlist. Encrypted in transit; people can delete their account in the app (the three-dot menu, Settings for people who only get alerts, or the first screen after sign-in). Play also asks for a web page about deletion: https://dailyok.net/support has the answer.
    - Location permissions: `ACCESS_BACKGROUND_LOCATION` needs a declaration and a short video of the feature. This is the item most likely to hold up review.
    - Content rating, target audience (kid mode makes the under-13 questions matter), government, financial and health declarations.
 9. **Fill in the store listing** with the assets below. Say plainly that this app is for joining a family, and that starting one takes an iPhone or iPad.

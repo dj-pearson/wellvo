@@ -49,22 +49,8 @@ export async function endEscalationLiveActivities(
     }
     if (!tokens?.length) return;
 
-    const now = Math.floor(Date.now() / 1000);
-    // Minimal valid ContentState (matches iOS EscalationActivityAttributes.
-    // ContentState: status/escalationStep/dueSince). Dates are epoch seconds.
-    const contentState = { status: "pending", escalationStep: 0, dueSince: now };
-
     const rows = tokens as LiveActivityTokenRow[];
-    const results = await Promise.all(
-      rows.map((t) =>
-        sendLiveActivityUpdate(t.push_token, {
-          event: "end",
-          contentState,
-          timestamp: now,
-          dismissalDate: now,
-        })
-      )
-    );
+    const results = await endLiveActivities(rows.map((t) => t.push_token));
 
     const staleIds: string[] = [];
     for (let i = 0; i < results.length; i++) {
@@ -94,4 +80,17 @@ export async function endEscalationLiveActivities(
     // Never let a Live Activity push failure surface to the caller.
     logError(`endEscalationLiveActivities threw (family ${familyId})`, e, { userId: receiverId });
   }
+}
+
+/** Takes the activities behind these tokens off the Lock Screen. Throws like apns.ts does. */
+export async function endLiveActivities(pushTokens: string[]): Promise<Awaited<ReturnType<typeof sendLiveActivityUpdate>>[]> {
+  const now = Math.floor(Date.now() / 1000);
+  // Minimal valid ContentState (matches iOS EscalationActivityAttributes.
+  // ContentState: status/escalationStep/dueSince). Dates are epoch seconds.
+  const contentState = { status: "pending", escalationStep: 0, dueSince: now };
+  return await Promise.all(
+    pushTokens.map((token) =>
+      sendLiveActivityUpdate(token, { event: "end", contentState, timestamp: now, dismissalDate: now })
+    ),
+  );
 }

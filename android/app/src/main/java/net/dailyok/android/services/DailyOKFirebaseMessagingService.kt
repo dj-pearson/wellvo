@@ -175,13 +175,14 @@ class DailyOKFirebaseMessagingService : FirebaseMessagingService() {
         val title = data["title"] ?: "Urgent Alert"
         val body = data["body"] ?: "A family member needs immediate attention."
         val receiverId = data["receiver_id"]
-        val notificationId = (data["alert_id"] ?: title).hashCode()
+        val notificationId = alertNotificationId(data, title)
 
         val contentIntent = createContentIntent(
             notificationType = "URGENT_ALERT",
             requestId = data["alert_id"],
             receiverId = receiverId,
-            notificationId = notificationId
+            notificationId = notificationId,
+            forViewer = isForViewer(data)
         )
 
         val builder = NotificationCompat.Builder(this, DailyOKApplication.CHANNEL_URGENT_ALERTS)
@@ -219,13 +220,14 @@ class DailyOKFirebaseMessagingService : FirebaseMessagingService() {
     private fun handleLocationAlert(data: Map<String, String>) {
         val title = data["title"] ?: "Location Alert"
         val body = data["body"] ?: "A family member's location has changed."
-        val notificationId = (data["alert_id"] ?: title).hashCode()
+        val notificationId = alertNotificationId(data, title)
 
         val contentIntent = createContentIntent(
             notificationType = "LOCATION_ALERT",
             requestId = data["alert_id"],
             receiverId = data["receiver_id"],
-            notificationId = notificationId
+            notificationId = notificationId,
+            forViewer = isForViewer(data)
         )
 
         val builder = NotificationCompat.Builder(this, DailyOKApplication.CHANNEL_LOCATION_ALERTS)
@@ -272,17 +274,30 @@ class DailyOKFirebaseMessagingService : FirebaseMessagingService() {
         }
     }
 
+    /**
+     * One notification for each alert. Missed check-ins carry no alert_id and all have the
+     * same title, so by title alone the second person's alert replaced the first one's.
+     */
+    private fun alertNotificationId(data: Map<String, String>, title: String): Int =
+        (data["alert_id"] ?: "$title:${data["checkin_request_id"]}:${data["receiver_id"]}").hashCode()
+
+    /** An alert about someone in a family where this user is a viewer. */
+    private fun isForViewer(data: Map<String, String>) =
+        data["type"] == "viewer_alert" || data["recipient_role"] == "viewer"
+
     private fun createContentIntent(
         notificationType: String,
         requestId: String?,
         receiverId: String?,
-        notificationId: Int
+        notificationId: Int,
+        forViewer: Boolean = false
     ): PendingIntent {
         val intent = Intent(this, net.dailyok.android.MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("notification_type", notificationType)
             requestId?.let { putExtra("request_id", it) }
             receiverId?.let { putExtra("receiver_id", it) }
+            putExtra("for_viewer", forViewer)
         }
         return PendingIntent.getActivity(
             this, notificationId + 100, intent,

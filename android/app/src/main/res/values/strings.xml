@@ -128,7 +128,9 @@
 
     <!-- Deleting an account that has no family of its own -->
     <string name="delete_account_title">Delete account</string>
-    <string name="delete_account_body">This permanently deletes your account and your check-in history. Your family will no longer hear from you through Daily OK. This cannot be undone.</string>
+    <string name="delete_account_body">This permanently deletes your account and your check-in history. You won\'t be asked to check in any more, and your family won\'t be alerted if something is wrong. We\'ll tell the person who set up your family that you have left Daily OK. This cannot be undone.</string>
+    <string name="delete_account_body_viewer">This permanently deletes your account. You won\'t get your family\'s alerts any more. We\'ll tell the person who set up the family that you have left Daily OK. This cannot be undone.</string>
+    <string name="delete_account_body_no_family">This permanently deletes your account and everything saved with it. This cannot be undone.</string>
     <string name="delete_account_confirm">Delete my account</string>
     <string name="delete_account_keep">Keep it</string>
 
@@ -308,6 +310,16 @@
     <string name="setup_guide_tip_3">The app will automatically match them to your family — no codes or links to enter.</string>
     <string name="setup_guide_tip_4">You can adjust the check-in schedule anytime from the Family tab.</string>
 
+    <!-- Alert emails, in the owner's and the viewer's settings -->
+    <string name="alert_email_section">Email</string>
+    <string name="alert_email_switch">Alert emails</string>
+    <string name="alert_email_explanation">With this on, alerts about missed check-ins and requests for help also go to %1$s. Email can arrive late, so keep notifications on too.</string>
+    <string name="alert_email_no_address">Your account has no confirmed email address, so we can\'t send you alert emails.</string>
+    <string name="alert_email_still_on">That wasn\'t saved, so alert emails are still on. Check your connection and try again.</string>
+    <string name="alert_email_still_off">That wasn\'t saved, so alert emails are still off. Check your connection and try again.</string>
+    <string name="alert_email_load_failed">Your alert email setting couldn\'t be loaded.</string>
+    <string name="alert_email_try_again">Try again</string>
+
     <!-- Viewer Settings -->
     <string name="viewer_settings_title">Settings</string>
 
@@ -367,4 +379,30 @@
     <string name="common_cancel">Cancel</string>
     <string name="common_skip">Skip</string>
     <string name="common_enable_notifications">Enable Notifications</string>
+
+    <!-- An invite for someone who already uses the app, and who they get alerts about -->
+    <string name="invite_enter_code">Enter an invite code</string>
+    <string name="invite_enter_code_body">Enter the 6-digit code from the text message you were sent. We\'ll show you what it\'s for before you accept.</string>
+    <string name="invite_checking">Opening your invite</string>
+    <string name="invite_someone">Someone</string>
+    <string name="invite_ask_viewer_title">%1$s invited you to get alerts</string>
+    <string name="invite_ask_viewer_body">If a daily check-in is missed, we\'ll alert you. You won\'t be asked to check in for this family, and everything you use now stays as it is.</string>
+    <string name="invite_ask_receiver_title">%1$s invited you to check in</string>
+    <string name="invite_ask_receiver_body">We\'ll ask you to tap \"I\'m OK\" every day, and tell them if you don\'t. The check-in button becomes your main screen.</string>
+    <string name="invite_ask_receiver_body_at">We\'ll ask you to tap \"I\'m OK\" every day at %1$s, and tell them if you don\'t. The check-in button becomes your main screen.</string>
+    <string name="invite_accept">Accept</string>
+    <string name="invite_not_now">Not now</string>
+    <string name="invite_not_accepted">Invite not accepted</string>
+    <string name="invite_joined_viewer">We\'ll alert you if a daily check-in is missed. To see how they are, open \"Who you watch over\".</string>
+    <string name="invite_joined_receiver">We\'ll ask you to check in every day.</string>
+    <string name="watch_over_title">Who you watch over</string>
+    <string name="watch_over_empty">Nobody yet. When someone invites you to get their alerts, they\'ll be listed here.</string>
+    <string name="watch_over_failed">We couldn\'t load who you watch over. Check your connection. If you\'re worried about someone, call them from your contacts.</string>
+    <string name="watch_over_retry">Try again</string>
+    <string name="watch_over_close">Close</string>
+    <string name="watch_over_alert">You got an alert about</string>
+    <string name="watch_over_last">Last check-in: %1$s</string>
+    <string name="watch_over_never">No check-ins yet</string>
+    <string name="watch_over_call">Call %1$s</string>
+    <string name="watch_over_no_phone">We don\'t have a phone number for %1$s. Call them from your contacts.</string>
 </resources>

@@ -1,38 +1,13 @@
 import { supabaseAdmin } from "../../shared/supabase.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 import { isValidTimezone } from "../../shared/validation.ts";
-import { logError } from "../../shared/logger.ts";
-import { joinRefusal, limitReachedMessage, redeemInvite } from "../../shared/join-family.ts";
+import { checkInRefusal, joinRefusal, limitReachedMessage, redeemInvite } from "../../shared/join-family.ts";
+import { attemptsRemaining, clientIp, lockedOut, recordAttempt } from "../../shared/pairing-code-lockout.ts";
 
 interface RedeemRequest {
   code: string;
   timezone?: string;
   accepts_viewer?: unknown;
-}
-
-// Failed attempts allowed per user in the lockout window. Mirrors
-// pairing_code_retry_after() (00054).
-const MAX_FAILED_ATTEMPTS = 10;
-const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
-
-// Used only while the durable lockout is unavailable (this build deployed
-// before 00054 ran, or the table is unreachable), so guessing is never
-// unlimited. Per process and reset on restart — the pre-00054 behaviour.
-const memoryFailures = new Map<string, number[]>();
-
-function memoryRetryAfter(userId: string): number {
-  const now = Date.now();
-  const recent = (memoryFailures.get(userId) ?? []).filter((t) => now - t < LOCKOUT_WINDOW_MS);
-  memoryFailures.set(userId, recent);
-  if (recent.length < MAX_FAILED_ATTEMPTS) return 0;
-  return Math.ceil((recent[0] + LOCKOUT_WINDOW_MS - now) / 1000);
-}
-
-function memoryRecordFailure(userId: string): number {
-  const recent = memoryFailures.get(userId) ?? [];
-  recent.push(Date.now());
-  memoryFailures.set(userId, recent);
-  return recent.length;
 }
 
 /**
@@ -57,20 +32,8 @@ export async function handleRedeemCode(
   const userId = auth.userId;
   const ip = clientIp(req);
 
-  const retryAfterSeconds = await retryAfter(userId, ip);
-  if (retryAfterSeconds > 0) {
-    return new Response(
-      JSON.stringify({
-        error: "Too many failed attempts. Please try again later.",
-        locked: true,
-        retryAfterSeconds,
-      }),
-      {
-        status: 429,
-        headers: { "Content-Type": "application/json", "Retry-After": String(retryAfterSeconds) },
-      },
-    );
-  }
+  const locked = await lockedOut(userId, ip);
+  if (locked) return locked;
 
   const body: RedeemRequest = await req.json();
   const code = (body.code || "").trim();
@@ -87,7 +50,7 @@ export async function handleRedeemCode(
   // Look up a matching, unused, non-expired invite by pairing code
   const { data: invite, error: inviteError } = await supabaseAdmin
     .from("invite_tokens")
-    .select("id, role")
+    .select("id, role, family_id")
     .eq("pairing_code", code)
     .is("used_by", null)
     .gt("expires_at", new Date().toISOString())
@@ -97,7 +60,7 @@ export async function handleRedeemCode(
     const failures = await recordAttempt(userId, ip, false);
     return json({
       error: "Invalid or expired code. Please check and try again.",
-      attemptsRemaining: Math.max(0, MAX_FAILED_ATTEMPTS - failures),
+      attemptsRemaining: attemptsRemaining(failures),
     }, 400);
   }
 
@@ -105,6 +68,8 @@ export async function handleRedeemCode(
 
   const refusal = joinRefusal(invite.role, body);
   if (refusal) return json(refusal, 403);
+  const elsewhere = await checkInRefusal(invite, userId);
+  if (elsewhere) return json(elsewhere, elsewhere.reason === "unavailable" ? 503 : 403);
 
   const result = await redeemInvite(invite.id, userId, body.timezone);
 
@@ -133,64 +98,6 @@ export async function handleRedeemCode(
     default:
       return json({ error: "Failed to join family" }, 500);
   }
-}
-
-/**
- * Seconds until this caller may try again; 0 when allowed. If the durable
- * lockout is unavailable, falls back to the in-memory one rather than to no
- * limit at all.
- */
-async function retryAfter(userId: string, ip: string | null): Promise<number> {
-  const { data, error } = await supabaseAdmin.rpc("pairing_code_retry_after", {
-    p_user_id: userId,
-    p_ip: ip,
-  });
-  if (error) {
-    logError("pairing_code_retry_after failed; using in-memory lockout", error, {
-      userId,
-      path: "/redeem-code",
-    });
-    return memoryRetryAfter(userId);
-  }
-  return typeof data === "number" ? data : 0;
-}
-
-/**
- * Record an attempt. Returns this user's failures in the lockout window
- * (including this one) so the response can say how many tries are left.
- */
-async function recordAttempt(userId: string, ip: string | null, succeeded: boolean): Promise<number> {
-  const { error } = await supabaseAdmin
-    .from("pairing_code_attempts")
-    .insert({ user_id: userId, ip, succeeded });
-  if (succeeded) {
-    memoryFailures.delete(userId);
-    return 0;
-  }
-  if (error) {
-    logError("Failed to record pairing-code attempt", error, { userId, path: "/redeem-code" });
-    return memoryRecordFailure(userId);
-  }
-
-  const since = new Date(Date.now() - LOCKOUT_WINDOW_MS).toISOString();
-  const { count } = await supabaseAdmin
-    .from("pairing_code_attempts")
-    .select("id", { count: "exact", head: true })
-    .eq("user_id", userId)
-    .eq("succeeded", false)
-    .gte("created_at", since);
-  return count ?? 1;
-}
-
-/** The caller's IP as reported by the edge proxy (Cloudflare, then Traefik). */
-function clientIp(req: Request): string | null {
-  const cf = req.headers.get("CF-Connecting-IP");
-  if (cf) return cf.trim();
-  const real = req.headers.get("X-Real-IP");
-  if (real) return real.trim();
-  const fwd = req.headers.get("X-Forwarded-For");
-  if (fwd) return fwd.split(",")[0].trim();
-  return null;
 }
 
 function json(body: unknown, status = 200): Response {

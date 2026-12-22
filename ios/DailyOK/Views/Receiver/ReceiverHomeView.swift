@@ -9,6 +9,7 @@ struct ReceiverHomeView: View {
     @EnvironmentObject var authViewModel: AuthViewModel
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.requestReview) private var requestReview
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("receiver.simpleModeOffered") private var simpleModeOffered = false
     @State private var showSimpleModeOffer = false
@@ -18,8 +19,10 @@ struct ReceiverHomeView: View {
     @State private var checkmarkScale: CGFloat = 0.0
     @State private var checkmarkOpacity: Double = 0.0
     @State private var showSignOutConfirmation = false
+    @State private var showDeleteAccount = false
     @State private var showCelebration = false
     @State private var showHealthSharing = false
+    @State private var watchOverSheet: WatchOverSheet?
     @State private var showUrgentHelp = false
     @ScaledMetric(relativeTo: .largeTitle) private var buttonDiameter: CGFloat = 200
     @ScaledMetric(relativeTo: .title) private var tapIconSize: CGFloat = 40
@@ -195,61 +198,7 @@ struct ReceiverHomeView: View {
                 availableWidth = newWidth
             }
 
-            // Discreet menu — sign out + link into iOS notification settings.
-            // Placed top-right as an overlay so it stays accessible from either
-            // the check-in button state or the "all set" state without
-            // cluttering the main content.
-            VStack {
-                HStack {
-                    Spacer()
-                    Menu {
-                        // Receiver can self-serve their own display preferences
-                        // here, instead of relying on a remote owner to toggle
-                        // Simple Mode for them.
-                        Section("Display") {
-                            Toggle(isOn: Binding(
-                                get: { viewModel.simpleMode },
-                                set: { newValue in Task { await viewModel.updateSimpleMode(newValue) } }
-                            )) {
-                                Label("Simple Mode", systemImage: "textformat.size.larger")
-                            }
-                            Toggle(isOn: Binding(
-                                get: { viewModel.audioConfirmationEnabled },
-                                set: { newValue in Task { await viewModel.updateAudioConfirmation(newValue) } }
-                            )) {
-                                Label("Spoken Confirmation", systemImage: "speaker.wave.2.fill")
-                            }
-                        }
-                        Button {
-                            if let url = URL(string: UIApplication.openSettingsURLString) {
-                                UIApplication.shared.open(url)
-                            }
-                        } label: {
-                            Label("Notification Settings", systemImage: "bell.badge")
-                        }
-                        Button {
-                            showHealthSharing = true
-                        } label: {
-                            Label("Activity Sharing", systemImage: "figure.walk")
-                        }
-                        Button(role: .destructive) {
-                            showSignOutConfirmation = true
-                        } label: {
-                            Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle.fill")
-                            .font(.title2)
-                            .foregroundStyle(DailyOKColor.green700)
-                            .frame(width: 44, height: 44) // full-size tap target
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("More options")
-                    .accessibilityAddTraits(.isButton)
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 8)
+            moreMenu
 
             CelebrationOverlay(isVisible: $showCelebration) {
                 showCelebration = false
@@ -258,6 +207,7 @@ struct ReceiverHomeView: View {
         .sheet(isPresented: $showHealthSharing) {
             HealthSharingView()
         }
+        .sheet(item: $watchOverSheet) { WatchOverSheetView(sheet: $0) }
         .task {
             await viewModel.loadStatus()
             // US-IOS017: refresh the opt-in passive "active today" signal (no-op
@@ -271,6 +221,7 @@ struct ReceiverHomeView: View {
                 simpleModeOffered = true
                 showSimpleModeOffer = true
             }
+            await askForReview()
         }
         .alert("Make check-in easier?", isPresented: $showSimpleModeOffer) {
             Button("Turn On Simple Mode") {
@@ -287,7 +238,10 @@ struct ReceiverHomeView: View {
             if newPhase == .active {
                 // The sheet can be left open on "Sent" for hours.
                 viewModel.clearSentRequest(olderThan: ReceiverViewModel.urgentSentDisplaySeconds)
-                Task { await viewModel.loadStatus() }
+                Task {
+                    await viewModel.loadStatus()
+                    await askForReview()
+                }
             }
         }
         // When queued offline check-ins sync to the server, reload so the
@@ -319,6 +273,91 @@ struct ReceiverHomeView: View {
         } message: {
             Text("You'll stop receiving check-in notifications until you sign back in.")
         }
+    }
+
+    /// Asks for an App Store rating, only on 'For myself', and only when they come
+    /// back to the app with today's check-in done. Never after the tap itself.
+    private func askForReview() async {
+        guard solo != nil, viewModel.isGoodReviewMoment(for: .forMyself) else { return }
+        try? await Task.sleep(for: .seconds(ReviewPromptService.settleSeconds))
+        guard !Task.isCancelled, isCalm, await viewModel.confirmReviewMoment(for: .forMyself), isCalm else { return }
+        requestReview()
+        ReviewPromptService.shared.markPrompted()
+    }
+
+    /// A warning that nobody would be alerted is not a moment to ask in.
+    private var isCalm: Bool {
+        guard case .friends? = solo?.alertState else { return false }
+        return !authViewModel.biometricLocked && !showCelebration && ReviewPromptService.isScreenClear
+    }
+
+    /// Discreet menu — sign out + link into iOS notification settings.
+    /// Placed top-right as an overlay so it stays accessible from either
+    /// the check-in button state or the "all set" state without
+    /// cluttering the main content.
+    private var moreMenu: some View {
+        VStack {
+            HStack {
+                Spacer()
+                Menu {
+                    // Receiver can self-serve their own display preferences
+                    // here, instead of relying on a remote owner to toggle
+                    // Simple Mode for them.
+                    Section("Display") {
+                        Toggle(isOn: Binding(
+                            get: { viewModel.simpleMode },
+                            set: { newValue in Task { await viewModel.updateSimpleMode(newValue) } }
+                        )) {
+                            Label("Simple Mode", systemImage: "textformat.size.larger")
+                        }
+                        Toggle(isOn: Binding(
+                            get: { viewModel.audioConfirmationEnabled },
+                            set: { newValue in Task { await viewModel.updateAudioConfirmation(newValue) } }
+                        )) {
+                            Label("Spoken Confirmation", systemImage: "speaker.wave.2.fill")
+                        }
+                    }
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        Label("Notification Settings", systemImage: "bell.badge")
+                    }
+                    Button {
+                        showHealthSharing = true
+                    } label: {
+                        Label("Activity Sharing", systemImage: "figure.walk")
+                    }
+                    // Someone who checks in for themselves has these in Settings.
+                    if solo == nil { WatchOverMenu(sheet: $watchOverSheet) }
+                    Button(role: .destructive) {
+                        showSignOutConfirmation = true
+                    } label: {
+                        Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                    }
+                    // For myself: they own the family, and Settings has it.
+                    if solo == nil {
+                        Button(role: .destructive) {
+                            showDeleteAccount = true
+                        } label: {
+                            Label("Delete Account", systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(DailyOKColor.green700)
+                        .frame(width: 44, height: 44) // full-size tap target
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("More options")
+                .accessibilityAddTraits(.isButton)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 8)
+        .accountDeletion(.receiver, isPresented: $showDeleteAccount)
     }
 
     /// "I need help": the same in standard, Simple and Kid modes, before and

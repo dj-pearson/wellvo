@@ -144,11 +144,10 @@ actor FamilyService {
             .eq("user_id", value: session.user.id.uuidString)
             .eq("status", value: MemberStatus.active.rawValue)
             .order("joined_at", ascending: true)
-            .limit(1)
             .execute()
             .value
 
-        guard let membership = memberships.first else { return nil }
+        guard let membership = WatchOver.homeMembership(memberships) else { return nil }
 
         let family: Family = try await supabase
             .from("families")
@@ -315,6 +314,60 @@ actor FamilyService {
         )
     }
 
+    // MARK: - Who this user watches over
+
+    private struct FamilyIdRow: Decodable {
+        let family_id: UUID
+    }
+
+    private struct CheckedInAtRow: Decodable {
+        let checked_in_at: Date
+    }
+
+    /// Everyone this user gets alerts about, in every family where they are a viewer.
+    func watchedPeople() async throws -> [WatchedPerson] {
+        let me = try await supabase.auth.session.user.id
+        let rows: [FamilyIdRow] = try await supabase
+            .from("family_members")
+            .select("family_id")
+            .eq("user_id", value: me.uuidString)
+            .eq("role", value: UserRole.viewer.rawValue)
+            .eq("status", value: MemberStatus.active.rawValue)
+            .execute()
+            .value
+        let ids = rows.map(\.family_id.uuidString)
+        guard !ids.isEmpty else { return [] }
+
+        let families: [Family] = try await supabase
+            .from("families")
+            .select()
+            .in("id", values: ids)
+            .execute()
+            .value
+        let members: [FamilyMember] = try await supabase
+            .from("family_members")
+            .select("*, users(*)")
+            .in("family_id", values: ids)
+            .eq("status", value: MemberStatus.active.rawValue)
+            .execute()
+            .value
+        return WatchOver.people(me: me, families: families, members: members)
+    }
+
+    /// nil when they never checked in.
+    func lastCheckIn(of person: WatchedPerson) async throws -> Date? {
+        let rows: [CheckedInAtRow] = try await supabase
+            .from("checkins")
+            .select("checked_in_at")
+            .eq("receiver_id", value: person.userId.uuidString)
+            .eq("family_id", value: person.familyId.uuidString)
+            .order("checked_in_at", ascending: false)
+            .limit(1)
+            .execute()
+            .value
+        return rows.first?.checked_in_at
+    }
+
     func getFamilyMembers(familyId: UUID) async throws -> [FamilyMember] {
         let members: [FamilyMember] = try await supabase
             .from("family_members")
@@ -364,24 +417,24 @@ actor FamilyService {
         )
     }
 
-    /// Invites this family has sent that nobody has used yet and that haven't
-    /// expired — "waiting to join". Read straight from invite_tokens (owners
-    /// have RLS read on their own family's invites). A re-send expires the
-    /// earlier invite server-side, so each person appears once.
+    /// Invites to check in that nobody has used yet and that haven't expired:
+    /// "waiting to join". Those to get alerts come with `viewers(familyId:)`.
+    /// Read straight from invite_tokens (owners have RLS read on their own
+    /// family's invites). A re-send expires the earlier invite server-side, so
+    /// each person appears once.
     func pendingInvites(familyId: UUID) async throws -> [PendingInvite] {
         // Filtered here rather than with IS NULL / > filters so this only uses
         // query builders already exercised elsewhere in the app. Expired rows
         // are purged nightly (00005), so the recent window is small.
         let recent: [PendingInvite] = try await supabase
             .from("invite_tokens")
-            .select("id, name, phone, checkin_time, pairing_code, created_at, expires_at, used_by")
+            .select("id, name, phone, role, checkin_time, pairing_code, created_at, expires_at, used_by")
             .eq("family_id", value: familyId.uuidString)
             .order("created_at", ascending: false)
             .limit(50)
             .execute()
             .value
-        let now = Date()
-        return recent.filter { $0.usedBy == nil && $0.expiresAt > now }
+        return PendingInvite.waitingToCheckIn(recent, now: Date())
     }
 
     /// Cancel an invite: its link and setup code stop working at once. Expires
@@ -423,6 +476,17 @@ actor FamilyService {
             ownerName: response.ownerName,
             role: UserRole(joinedAs: response.role)
         )
+    }
+
+    /// What an invite is for, before anyone accepts it. A server without this route
+    /// answers 404 and joins nobody.
+    func previewInvite(_ source: InviteSource) async throws -> InvitePreview {
+        var body = ["accepts_viewer": "true"]
+        switch source {
+        case .link(let token): body["token"] = token
+        case .code(let code): body["code"] = code
+        }
+        return try await EdgeFunctionsClient.invoke("preview-invite", body: body)
     }
 
     /// Redeem a 6-digit pairing code (iPad / alternate-device setup).
@@ -492,6 +556,7 @@ struct PendingInvite: Decodable, Identifiable, Equatable {
     let id: UUID
     let name: String?
     let phone: String?
+    let role: String?
     /// Postgres TIME, e.g. "08:30:00".
     let checkinTime: String?
     let pairingCode: String?
@@ -500,12 +565,16 @@ struct PendingInvite: Decodable, Identifiable, Equatable {
     let usedBy: UUID?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, phone
+        case id, name, phone, role
         case checkinTime = "checkin_time"
         case pairingCode = "pairing_code"
         case createdAt = "created_at"
         case expiresAt = "expires_at"
         case usedBy = "used_by"
+    }
+
+    static func waitingToCheckIn(_ invites: [PendingInvite], now: Date) -> [PendingInvite] {
+        invites.filter { $0.usedBy == nil && $0.expiresAt > now && $0.role != UserRole.viewer.rawValue }
     }
 }
 

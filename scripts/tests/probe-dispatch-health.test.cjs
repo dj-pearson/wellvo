@@ -14,7 +14,8 @@ function fakeGithub(issues = []) {
   const api = {
     listForRepo: () => {},
     create: async (a) => {
-      issues.push({ number: issues.length + 1, state: 'open', title: a.title, labels: a.labels, body: a.body });
+      issues.push({ number: issues.length + 1, state: 'open', title: a.title, labels: a.labels, body: a.body,
+        updated_at: new Date().toISOString() });
       return { data: { number: issues.length } };
     },
     createComment: async (a) => { comments.push(a); },
@@ -59,6 +60,10 @@ test('an outage opens one issue, comments while it lasts and closes on recovery'
   assert.match(gh.issues[0].body, /docs\/runbooks\/dispatch-stopped\.md/);
   assert.equal(gh.comments.length, 0);
 
+  await run(gh, [503, body('stale', 1300)]);
+  assert.equal(gh.comments.length, 0, 'not every 10 minutes');
+
+  gh.issues[0].updated_at = new Date(Date.now() - 6.1 * 60 * 60 * 1000).toISOString();
   await run(gh, [503, body('degraded', 30, 0.5)]);
   assert.equal(gh.issues.length, 1);
   assert.equal(gh.comments.length, 1);

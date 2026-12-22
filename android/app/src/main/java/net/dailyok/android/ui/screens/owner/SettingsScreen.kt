@@ -319,6 +319,9 @@ fun SettingsScreen(
                     }
                 }
 
+                net.dailyok.android.ui.components.AlertEmailCard()
+                net.dailyok.android.ui.screens.watchover.WatchOverSettings()
+
                 // Data Section
                 SettingsSectionCard(title = "Data") {
                     OutlinedButton(

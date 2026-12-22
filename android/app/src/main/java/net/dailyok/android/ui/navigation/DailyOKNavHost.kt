@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -31,8 +30,6 @@ fun DailyOKNavHost(
     pendingInviteToken: String?,
     showPairingCode: Boolean,
     modifier: Modifier = Modifier,
-    notificationContext: NotificationContext? = null,
-    onNotificationHandled: () -> Unit = {},
     /** Joining (link or phone match) in progress for a user with no family. */
     showReceiverOnboarding: Boolean = pendingInviteToken != null,
     /** The server confirmed this user belongs to no family. */
@@ -162,11 +159,6 @@ fun DailyOKNavHost(
         }
     }
 
-    // A tapped notification needs no navigation of its own: targetRoute
-    // already sends each role to its home. Navigating here fought that
-    // recomputation — and on a cold start, before membership resolved, could
-    // flash owner or receiver screens at the wrong person.
-    LaunchedEffect(notificationContext) {
-        if (notificationContext != null) onNotificationHandled()
-    }
+    // A tapped notification never navigates here: targetRoute already sends each role
+    // to its home. An alert about someone else's family opens over it (WatchOverHost).
 }

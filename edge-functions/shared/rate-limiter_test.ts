@@ -29,7 +29,7 @@ function allowedOutOf(n: number, check: () => { allowed: boolean }): number {
   return allowed;
 }
 
-for (const route of ["/send-checkin-notification", "/escalation-tick", "/send-digest", "/invite-nudge"]) {
+for (const route of ["/send-checkin-notification", "/escalation-tick", "/send-digest", "/invite-nudge", "/member-left"]) {
   Deno.test(`500 pg_cron calls to ${route} in one minute all pass`, () => {
     atFixedTime(() => {
       assertEquals(allowedOutOf(500, () => checkServiceRoleRateLimit(route)), 500);
@@ -86,6 +86,7 @@ Deno.test("user-facing limits are unchanged", () => {
     "/invite-receiver": 5,
     "/on-demand-checkin": 10,
     "/redeem-code": 5,
+    "/preview-invite": 5,
     "/admin-blog-ai": 90,
     "/admin-blog": 60,
     "/admin-social": 30,

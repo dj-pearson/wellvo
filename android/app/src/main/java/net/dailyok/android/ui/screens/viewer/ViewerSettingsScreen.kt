@@ -2,6 +2,7 @@ package net.dailyok.android.ui.screens.viewer
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.res.stringResource
 import net.dailyok.android.R
 import androidx.compose.foundation.background
@@ -44,7 +45,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,7 +56,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import net.dailyok.android.BuildConfig
+import net.dailyok.android.ui.components.DeleteAccountDialog
+import net.dailyok.android.viewmodels.AuthViewModel
 import net.dailyok.android.viewmodels.SettingsViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,7 +67,9 @@ import net.dailyok.android.viewmodels.SettingsViewModel
 fun ViewerSettingsScreen(
     viewModel: SettingsViewModel,
     userId: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    authViewModel: AuthViewModel = hiltViewModel(LocalContext.current as ComponentActivity),
+    alertEmails: net.dailyok.android.viewmodels.AlertEmailViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
     val user by viewModel.user.collectAsState()
@@ -88,6 +96,15 @@ fun ViewerSettingsScreen(
             snackbarHostState.showSnackbar(it)
             viewModel.clearSuccessMessage()
         }
+    }
+
+    var showDeleteAccount by remember { mutableStateOf(false) }
+    if (showDeleteAccount) {
+        DeleteAccountDialog(
+            onDismiss = { showDeleteAccount = false },
+            viewModel = authViewModel,
+            body = R.string.delete_account_body_viewer
+        )
     }
 
     if (showSignOutConfirmation) {
@@ -222,6 +239,9 @@ fun ViewerSettingsScreen(
                     }
                 }
 
+                net.dailyok.android.ui.components.AlertEmailCard(alertEmails)
+                net.dailyok.android.ui.screens.watchover.WatchOverSettings()
+
                 // About Section
                 net.dailyok.android.ui.components.GlassCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -285,6 +305,10 @@ fun ViewerSettingsScreen(
                     Icon(Icons.Default.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Sign Out")
+                }
+
+                TextButton(onClick = { showDeleteAccount = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.delete_account_title), color = MaterialTheme.colorScheme.error)
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))

@@ -9,7 +9,9 @@ struct FamilyView: View {
     @State private var isLoading = false
     @State private var showTransferAlert = false
     @State private var transferTarget: FamilyMember?
-    @State private var errorMessage: String?
+    @State private var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     @State private var memberToRemove: FamilyMember?
     @State private var showRemoveConfirmation = false
     @State private var showPaywall = false
@@ -190,6 +192,8 @@ struct FamilyView: View {
                 }
 
                 if isOwner {
+                    FamilyViewersLinkSection(familyId: family?.id)
+
                     Section {
                         Button {
                             // Gate on the family's receiver limit client-side and
@@ -321,7 +325,12 @@ struct FamilyView: View {
         // the one mutation in the file that did not.
         var failure: Error?
         do {
-            try await FamilyService.shared.removeMember(memberId: member.id)
+            if member.role == .viewer {
+                // Also closes an open invite that would let them straight back in.
+                try await FamilyService.shared.removeViewer(familyId: member.familyId, userId: member.userId)
+            } else {
+                try await FamilyService.shared.removeMember(memberId: member.id)
+            }
         } catch {
             failure = error
         }
@@ -332,7 +341,7 @@ struct FamilyView: View {
         // Reported AFTER the reload on purpose: loadData() clears errorMessage
         // on entry, so setting it before would wipe the message we just wrote.
         if let failure {
-            errorMessage = DailyOKError.network(failure).localizedDescription
+            errorMessage = edgeErrorMessage(failure, fallback: DailyOKError.network(failure).localizedDescription)
         }
     }
 
@@ -613,7 +622,9 @@ struct InviteReceiverSheet: View {
     @State private var phone = ""
     @State private var checkinTime = Date()
     @State private var isLoading = false
-    @State private var errorMessage: String?
+    @State private var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     @State private var inviteSent = false
     @State private var showSetupGuide = false
     /// Drives the native Messages composer once the invite record exists.

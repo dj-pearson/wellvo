@@ -88,6 +88,7 @@ struct ContentView: View {
         } message: { outcome in
             Text(outcome.message)
         }
+        .modifier(WatchOverPresenter())
         .animation(reduceMotion ? nil : .easeInOut, value: authViewModel.authState)
         .animation(reduceMotion ? nil : .easeInOut, value: authViewModel.biometricLocked)
         .onReceive(NotificationCenter.default.publisher(for: AppDelegate.showDashboardRequested)) { _ in
@@ -185,9 +186,7 @@ struct ContentView: View {
 
         if let home {
             appState.open(home)
-            // Already a member: drop any stale invite/auto-join deep link so it
-            // can't surface the receiver onboarding flow over their real home.
-            appState.pendingInviteToken = nil
+            // A pending invite link is asked about over this home (WatchOverPresenter).
             appState.pendingAutoJoin = nil
             appState.roleResolution = .resolved
             return

@@ -6,7 +6,7 @@
 
   Must match exactly:
     - the App Store Connect "App Privacy" answers, and
-    - /home/user/wellvo/website/src/pages/Privacy.tsx
+    - website/src/pages/Privacy.tsx
 
   Anything added here also needs to appear in those places.
 -->
@@ -77,10 +77,16 @@
             </array>
         </dict>
 
-        <!-- Location (Coarse only — see Info.plist usage strings) -->
+        <!--
+          Location
+          Coordinates are rounded to three decimal places (about 110 m) before they
+          leave the phone (LocationService.coarsen). Apple counts "the same or greater
+          resolution as a latitude and longitude with three or more decimal places" as
+          Precise Location: https://developer.apple.com/app-store/app-privacy-details/
+        -->
         <dict>
             <key>NSPrivacyCollectedDataType</key>
-            <string>NSPrivacyCollectedDataTypeCoarseLocation</string>
+            <string>NSPrivacyCollectedDataTypePreciseLocation</string>
             <key>NSPrivacyCollectedDataTypeLinked</key>
             <true/>
             <key>NSPrivacyCollectedDataTypeTracking</key>
@@ -204,6 +210,24 @@
             <array>
                 <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
                 <string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+            </array>
+        </dict>
+
+        <!--
+          Other Data
+          The phone's battery level, sent with check-ins and heartbeats so that the
+          family can be told when it is low.
+        -->
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeOtherDataTypes</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
             </array>
         </dict>
 

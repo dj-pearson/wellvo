@@ -4856,3 +4856,21 @@ background, offline queue without network lookups, stale reminders).
   Merge caught: SettingsView too large for the compiler. Split into sections.
   Combined: deno 356 passed; 69 migrations, 15 SQL test files ok; gradle ok;
   iOS Tests run 50967713061 success, 329 tests.
+
+## 2026-12-22 - Top-ten loop, wave 7: TOP-025, TOP-026, TOP-027
+- PR #290 (waves 1 to 6) was merged to main as 9ae875d. Coolify deployed the edge functions by itself. The migration run stopped on a missing BACKUP_AGE_RECIPIENT, so production has none of 00055 to 00068. Steps: issue #291. A build of that commit went to TestFlight.
+- PASSED: TOP-025 (alert email switches, viewers on the Family tab), TOP-026 (account deletion for everyone, owner told), TOP-027 (accept an invite when you have a home, see who you watch over).
+- Also: the dispatch probe comments on an open outage every 6 hours, not every 10 minutes.
+- Merge fixes: ViewerSettingsScreen takes AlertEmailViewModel as a parameter, so its test can supply one. ReceiverOnboardingViewModelTest waited for a state change that need not come; it polls now.
+- Checks after the merge: deno 379 passed; 70 migration files and the SQL tests ok; release scripts ok; website 245 passed; Android test and assembleDebug ok for both flavours; iOS Tests run 50978489574 success.
+- Not run: real devices, real APNs, FCM, Twilio, Resend or App Store. Nobody has looked at the new screens.
+- Next: TOP-018.
+
+## 2026-12-22 - Top-ten loop, wave 8: TOP-018. The loop is finished
+- PASSED: TOP-018 (rating prompt rules, 1.0.9 release document, CHANGELOG, privacy answers). /health now says whether alert emails are on, and iOS hides the switch until they are. The privacy policy names the battery level.
+- Checks after the merge: deno 380 passed; website 245 passed; iOS Tests run 50983938061 success, 373 tests. Android and database not rerun: unchanged since wave 7.
+- 23 of 27 passed. Built and waiting on the operator: TOP-005 and TOP-017 (look on an iPhone, #297), TOP-010 (healthy probe after #291), TOP-013 (decision on one reminder text).
+- Filed: on-dj #291, #297, #298, #299; agent-work #293 to #296 and #300.
+
+## 2026-12-22 - TOP-013 closed
+- Operator decision: no reminder text to an invited person who has not agreed. INVITE_REMINDER_SMS_ENABLED stays off. 24 of 27 passed.

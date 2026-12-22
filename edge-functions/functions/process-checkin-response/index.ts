@@ -687,7 +687,13 @@ async function sendUrgentAlert(
   );
   const { reached, emailedOnly, retryable, smsRefused, emailRefused } = await deliverAlert({
     recipients,
-    messageFor: () => alertMessage,
+    // Only the app of someone who gets alerts about another family reads this: it says
+    // that the alert isn't about their own.
+    messageFor: ({ role }) => ({
+      ...alertMessage,
+      apns: { ...alertMessage.apns, recipient_role: role },
+      fcm: { ...alertMessage.fcm, data: { ...alertMessage.fcm.data, recipient_role: role } },
+    }),
     smsEnabled: settings.data?.sms_escalation_enabled === true,
     path,
   });

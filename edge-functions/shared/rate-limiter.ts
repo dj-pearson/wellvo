@@ -26,6 +26,7 @@ const ENDPOINT_LIMITS: Record<string, number> = {
   "/text-receiver": 10,
   "/on-demand-checkin": 10,
   "/redeem-code": 5, // Stricter limit: 6-digit code = 1M combinations
+  "/preview-invite": 5, // Looks codes up too
   // Admin blog: blog_status + list_posts poll at 5s intervals during a
   // generation, which can run 60–120s. Raised from 10 → 90 so the poll
   // never trips the limiter. Actual AI calls are expensive but infrequent
@@ -52,6 +53,7 @@ export const PG_CRON_ROUTES: ReadonlySet<string> = new Set([
   "/escalation-tick",
   "/send-digest",
   "/invite-nudge",
+  "/member-left",
 ]);
 
 /**

@@ -28,8 +28,14 @@ data class Family(
     @SerialName("max_viewers")
     val maxViewers: Int,
     @SerialName("created_at")
-    val createdAt: String
-)
+    val createdAt: String,
+    /** "solo" when the owner is the one who checks in. Null before the server had it. */
+    val mode: String? = null
+) {
+    companion object {
+        const val MODE_SOLO = "solo"
+    }
+}
 
 @Serializable
 enum class SubscriptionTier {

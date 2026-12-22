@@ -104,10 +104,11 @@ describe("Full E2E Flow: Owner → Receiver Check-In", () => {
   it("Step 7: Owner can verify receiver checked in (via DB)", async () => {
     // Owner queries the same check-in data
     const checkIns = await getCheckIns(owner, familyId, receiverId);
-    const todayCheckIn = checkIns.find((c: any) => {
-      const checkedInDate = new Date(c.checked_in_at).toDateString();
-      return checkedInDate === new Date().toDateString();
-    });
+    // One check-in per day in the receiver's time zone, which this runner (UTC)
+    // may already count as yesterday.
+    const todayCheckIn = checkIns.find((c: any) =>
+      Date.now() - new Date(c.checked_in_at).getTime() < 24 * 60 * 60 * 1000
+    );
 
     expect(todayCheckIn).toBeTruthy();
   });
@@ -166,7 +167,7 @@ describe("Full E2E Flow: Receiver Urgent Response", () => {
         longitude: -74.006,
         location_accuracy_meters: 5,
         location_label: "school",
-        battery_level: 80,
+        battery_level: 0.80,
       },
     });
 

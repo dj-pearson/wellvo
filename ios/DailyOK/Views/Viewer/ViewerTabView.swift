@@ -38,10 +38,12 @@ struct ViewerTabView: View {
     }
 }
 
-/// Minimal settings for Viewers — account info and sign out only.
+/// Minimal settings for Viewers: account info, alert emails, sign out and account deletion.
 struct ViewerSettingsView: View {
     @EnvironmentObject var authViewModel: AuthViewModel
     @State private var showSignOutConfirmation = false
+    @State private var showDeleteAccount = false
+    @StateObject private var alertEmails = AlertEmailViewModel()
 
     var body: some View {
         NavigationStack {
@@ -76,6 +78,9 @@ struct ViewerSettingsView: View {
                     }
                 }
 
+                AlertEmailSection(viewModel: alertEmails)
+                WatchOverSection()
+
                 Section("About") {
                     HStack {
                         Text("Version")
@@ -93,7 +98,16 @@ struct ViewerSettingsView: View {
                         showSignOutConfirmation = true
                     }
                 }
+
+                Section {
+                    Button("Delete Account", role: .destructive) {
+                        showDeleteAccount = true
+                    }
+                } footer: {
+                    Text("Permanently deletes your account. Check-ins go on for the rest of the family.")
+                }
             }
+            .accountDeletion(.viewer, isPresented: $showDeleteAccount)
             .scrollContentBackground(.hidden)
             .background(AmbientBackground(tone: .neutral))
             .navigationTitle("Settings")
@@ -107,5 +121,6 @@ struct ViewerSettingsView: View {
                 Text("Are you sure you want to sign out?")
             }
         }
+        .loadsAlertEmails(alertEmails)
     }
 }

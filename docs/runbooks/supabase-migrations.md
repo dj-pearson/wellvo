@@ -83,11 +83,32 @@ UNION ALL SELECT '00052_receiver_timezone_and_reliable_dispatch', to_regproc('pu
 UNION ALL SELECT '00053_checkin_local_day_dedup', EXISTS (
   SELECT 1 FROM pg_indexes WHERE schemaname = 'public'
   AND indexname = 'idx_checkins_unique_daily_slot' AND indexdef LIKE '%local_date%')
-UNION ALL SELECT '00054_atomic_invite_redemption', to_regproc('public.redeem_invite') IS NOT NULL;
+UNION ALL SELECT '00054_atomic_invite_redemption', to_regproc('public.redeem_invite') IS NOT NULL
+UNION ALL SELECT '00055_urgent_checkin_coexists', EXISTS (
+  SELECT 1 FROM pg_indexes WHERE schemaname = 'public'
+  AND indexname = 'idx_checkins_unique_daily_slot' AND indexdef LIKE '%need_help%')
+UNION ALL SELECT '00056_dispatch_outbox', to_regclass('public.dispatch_outbox') IS NOT NULL
+UNION ALL SELECT '00057_retry_failed_notifications', to_regclass('public.unreached_requests') IS NOT NULL
+UNION ALL SELECT '00058_app_store_transactions', to_regclass('public.app_store_transactions') IS NOT NULL
+UNION ALL SELECT '00059_app_store_notifications', to_regclass('public.app_store_notifications') IS NOT NULL
+UNION ALL SELECT '00060_dispatch_heartbeat', to_regclass('public.dispatch_heartbeats') IS NOT NULL
+UNION ALL SELECT '00061_android_owner_waitlist', to_regclass('public.android_owner_waitlist') IS NOT NULL
+UNION ALL SELECT '00062_email_alerts', to_regclass('public.email_events') IS NOT NULL
+UNION ALL SELECT '00063_invite_nudges', EXISTS (
+  SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
+  AND table_name = 'dispatch_outbox' AND column_name = 'invite_id')
+UNION ALL SELECT '00064_text_checkins', to_regclass('public.sms_opt_outs') IS NOT NULL
+UNION ALL SELECT '00065_solo_family_mode', to_regproc('public.guard_solo_family_owner') IS NOT NULL
+UNION ALL SELECT '00066_viewer_invites', to_regproc('public.solo_free_viewers') IS NOT NULL
+UNION ALL SELECT '00067_dispatch_zones_once', EXISTS (
+  SELECT 1 FROM pg_proc WHERE proname = 'dispatch_scheduled_checkins' AND prosrc LIKE '%zones AS MATERIALIZED%')
+UNION ALL SELECT '00068_server_only_functions', NOT has_function_privilege('anon', 'public.has_apple_identity(uuid)', 'EXECUTE')
+UNION ALL SELECT '00069_tell_owner_on_account_deletion', to_regclass('public.departure_notices') IS NOT NULL
+ORDER BY 1;
 ```
 
 The two 00049 files are not in the list because no single object marks them.
-Files newer than 00054 need their own check: open the file and look for an
+Files newer than 00069 need their own check: open the file and look for an
 object it creates.
 
 The baseline is one file name, and it claims that **every file up to and

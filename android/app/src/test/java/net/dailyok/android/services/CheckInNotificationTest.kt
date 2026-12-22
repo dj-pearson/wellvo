@@ -36,20 +36,25 @@ class CheckInNotificationTest {
     private val checkInService = CheckInService(backend.client, ApiService(backend.client))
 
     /** Deliver the push and return the intents behind its three buttons. */
-    private fun buttons(vararg extra: Pair<String, String>): List<Intent> {
+    private fun buttons(vararg extra: Pair<String, String>): List<Intent> =
+        deliver("type" to "CHECKIN_REQUEST", "request_id" to "req-1", *extra).actions
+            .map { shadowOf(it.actionIntent).savedIntent }
+
+    private fun deliver(vararg push: Pair<String, String>): android.app.Notification {
+        push(*push)
+        return shadowOf(notifications).allNotifications.single()
+    }
+
+    private fun push(vararg push: Pair<String, String>) {
         val service = Robolectric.buildService(DailyOKFirebaseMessagingService::class.java).get().apply {
             secureStorage = mockk(relaxed = true)
             checkInService = mockk(relaxed = true)
             pushNotificationService = mockk(relaxed = true)
         }
         val data = Bundle().apply {
-            putString("type", "CHECKIN_REQUEST")
-            putString("request_id", "req-1")
-            extra.forEach { (key, value) -> putString(key, value) }
+            push.forEach { (key, value) -> putString(key, value) }
         }
         service.onMessageReceived(RemoteMessage(data))
-        return shadowOf(notifications).allNotifications.single().actions
-            .map { shadowOf(it.actionIntent).savedIntent }
     }
 
     private fun tap(button: Intent) = runBlocking {
@@ -69,6 +74,35 @@ class CheckInNotificationTest {
     @Test
     fun `a push without a window sends none`() {
         assertFalse("slot_key" in tap(buttons().first()))
+    }
+
+    @Test
+    fun `a tapped alert says who it is about, and whether it was sent to a viewer`() {
+        fun tapped(vararg push: Pair<String, String>): Pair<String?, Boolean> {
+            notifications.cancelAll()
+            val intent = shadowOf(deliver("receiver_id" to "mom", *push).contentIntent).savedIntent
+            return intent.getStringExtra("receiver_id") to intent.getBooleanExtra("for_viewer", false)
+        }
+        assertEquals("mom" to true, tapped("type" to "viewer_alert"))
+        assertEquals("mom" to true, tapped("type" to "urgent_alert", "recipient_role" to "viewer"))
+        assertEquals("mom" to false, tapped("type" to "urgent_alert", "recipient_role" to "owner"))
+        assertEquals("mom" to false, tapped("type" to "owner_alert"))
+        assertEquals("mom" to false, tapped("type" to "low_battery_alert"))
+    }
+
+    @Test
+    fun `alerts about two people are both shown, and a repeat replaces its first`() {
+        for (type in listOf("viewer_alert", "owner_alert")) {
+            notifications.cancelAll()
+            fun missed(person: String, request: String) =
+                push("type" to type, "title" to "Family Alert", "receiver_id" to person, "checkin_request_id" to request)
+            missed("mom", "r1")
+            missed("sol", "r2")
+            missed("mom", "r1")
+            val shown = shadowOf(notifications).allNotifications
+                .map { shadowOf(it.contentIntent).savedIntent.getStringExtra("receiver_id") }
+            assertEquals(type, listOf("mom", "sol"), shown.sortedBy { it })
+        }
     }
 
     /** Title of what the receiver sees after tapping [button]. */

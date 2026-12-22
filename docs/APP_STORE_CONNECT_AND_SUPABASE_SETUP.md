@@ -220,6 +220,9 @@ Screenshots must be provided for these device sizes:
 
 ### 1.6 App Review Information
 
+> For 1.0.9 use the notes and demo accounts in [release/ios-1.0.9.md](release/ios-1.0.9.md#notes-for-the-reviewer).
+> The text below was written for v1.0.
+
 | Field                       | Value                               |
 | --------------------------- | ----------------------------------- |
 | **Contact First Name**      | (Your first name)                   |
@@ -261,44 +264,10 @@ Daily OK is a family check-in app. To fully test:
 
 You must declare data collection in App Store Connect under **App Privacy**.
 
-#### Data Types Collected
-
-| Data Type           | Category                      | Collected                   | Linked to Identity | Used for Tracking |
-| ------------------- | ----------------------------- | --------------------------- | ------------------ | ----------------- |
-| Email Address       | Contact Info                  | Yes                         | Yes                | No                |
-| Name                | Contact Info                  | Yes                         | Yes                | No                |
-| Phone Number        | Contact Info                  | Yes (optional, for invites) | Yes                | No                |
-| User ID             | Identifiers                   | Yes                         | Yes                | No                |
-| Product Interaction | Usage Data                    | Yes                         | Yes                | No                |
-| Device ID           | Identifiers                   | No                          | —                  | No                |
-| Location            | —                             | No                          | —                  | No                |
-| Health & Fitness    | —                             | No                          | —                  | No                |
-| Financial Info      | —                             | No                          | —                  | No                |
-| Browsing History    | —                             | No                          | —                  | No                |
-| Search History      | —                             | No                          | —                  | No                |
-| Contacts            | —                             | No                          | —                  | No                |
-| Photos or Videos    | Yes (profile photo, optional) | Yes                         | No                 |
-
-#### Data Use Purposes
-
-| Purpose           | Data Types Used                                                          |
-| ----------------- | ------------------------------------------------------------------------ |
-| App Functionality | Email, Name, Phone, User ID, Product Interaction                         |
-| Analytics         | Product Interaction (via PostHog, privacy-first, no third-party sharing) |
-
-#### Data Linked to You
-
-- Email Address, Name, Phone Number (for account and invitations)
-- User ID (for authentication)
-
-#### Data NOT Collected
-
-- Precise Location, Coarse Location
-- Health, Fitness
-- Financial Information
-- Browsing/Search History
-- Contacts list
-- Sensitive Information
+The answers for the current release are in [release/ios-1.0.9.md](release/ios-1.0.9.md#privacy-answers).
+They must match `ios/DailyOK/PrivacyInfo.xcprivacy`; see [PRIVACY-MANIFEST.md](PRIVACY-MANIFEST.md).
+The table that stood here described v1.0 and was wrong about location, health, photos and
+analytics.
 
 ### 1.8 Export Compliance
 
@@ -930,6 +899,7 @@ curl https://functions.dailyok.net/health
 | `/app-store-notifications`   | POST   | Apple Signed | App Store Server Notifications V2 |
 | `/invite-receiver`           | POST   | User JWT     | Owner invites a receiver          |
 | `/family-viewers`            | POST   | User JWT     | Owner manages who gets alerts     |
+| `/preview-invite`            | POST   | User JWT     | What an invite is for, before accepting |
 | `/subscription-cancellation` | POST   | Service Role | Subscription lifecycle            |
 | `/health`                    | GET    | None         | Monitoring                        |
 | `/health/dispatch`           | GET    | None         | Dispatch probe (every 10 minutes) |

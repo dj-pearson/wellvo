@@ -31,7 +31,9 @@ final class FamilyViewersViewModel: ObservableObject {
     @Published private(set) var list: FamilyViewerList?
     @Published private(set) var isLoading = false
     @Published private(set) var isWorking = false
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     @Published var name = ""
     @Published var phone = ""
     /// Drives the Messages composer. The invite exists already; this sends it.
