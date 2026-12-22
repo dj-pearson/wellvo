@@ -19,6 +19,7 @@ import type { PriorAlert, UrgentAlertType, UrgentOutcome } from "../../shared/ur
 import { selectAlertRecipients } from "../../shared/alert-fanout.ts";
 import { deliverAlert } from "../../shared/alert-delivery.ts";
 import { logError } from "../../shared/logger.ts";
+import { deactivateDeadTokens } from "../../shared/push-tokens.ts";
 
 function haversineDistance(
   lat1: number, lon1: number,
@@ -374,19 +375,7 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
           })
         );
 
-        for (let i = 0; i < results.length; i++) {
-          const isInvalid =
-            results[i].statusCode === 410 ||
-            results[i].reason === "NOT_FOUND" ||
-            results[i].reason === "UNREGISTERED";
-          if (isInvalid) {
-            await supabaseAdmin
-              .from("push_tokens")
-              .update({ is_active: false })
-              .eq("token", ownerTokens[i].token);
-            console.log(`Deactivated invalid ${ownerTokens[i].platform} token for user ${family.owner_id}`);
-          }
-        }
+        await deactivateDeadTokens(ownerTokens, results, family.owner_id);
       }
     }
   } else {
@@ -459,19 +448,7 @@ export async function handleProcessCheckinResponse(req: Request, auth: AuthResul
             })
           );
 
-          for (let i = 0; i < results.length; i++) {
-            const isInvalid =
-              results[i].statusCode === 410 ||
-              results[i].reason === "NOT_FOUND" ||
-              results[i].reason === "UNREGISTERED";
-            if (isInvalid) {
-              await supabaseAdmin
-                .from("push_tokens")
-                .update({ is_active: false })
-                .eq("token", ownerTokens[i].token);
-              console.log(`Deactivated invalid ${ownerTokens[i].platform} token for user ${family.owner_id}`);
-            }
-          }
+          await deactivateDeadTokens(ownerTokens, results, family.owner_id);
         }
       }
     }
@@ -662,7 +639,7 @@ async function sendUrgentAlert(
 
   // No checkin_request_id on the log rows: escalation-tick reads rows that carry
   // one as the missed-check-in alert, and would then not send it.
-  const { reached, retryable } = await deliverAlert({
+  const { reached, retryable, smsRefused } = await deliverAlert({
     recipients: selectAlertRecipients(
       family.data?.owner_id,
       (viewers.data ?? []).map((v: { user_id: string }) => v.user_id),
@@ -675,7 +652,10 @@ async function sendUrgentAlert(
 
   const outcome = urgentOutcome({
     reached,
-    retryable: retryable || !!settings.error,
+    // A refused text will be refused again, but the 503 stays: the builds in the
+    // stores ignore `alerted`, so a 200 would tell someone asking for help that
+    // their family knows.
+    retryable: retryable || smsRefused || !!settings.error,
     recipientsUnknown: !!family.error || !!viewers.error,
   });
 

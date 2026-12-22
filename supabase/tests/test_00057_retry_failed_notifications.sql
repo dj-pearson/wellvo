@@ -41,6 +41,7 @@ END $$;
 DO $$
 DECLARE
     failed UUID := pg_temp.add_log('failed');
+    on_demand UUID := pg_temp.add_log('failed');
     unconfirmed UUID := pg_temp.add_log('sent');
     confirmed UUID := pg_temp.add_log('failed');
     exhausted UUID := pg_temp.add_log('failed');
@@ -68,9 +69,12 @@ BEGIN
     UPDATE checkin_requests SET snoozed_until = NOW() + INTERVAL '1 minute' WHERE id = pg_temp.request_of(snoozed);
     UPDATE checkin_requests SET snoozed_until = NOW() WHERE id = pg_temp.request_of(snooze_over);
 
+    UPDATE checkin_requests SET type = 'on_demand' WHERE id = pg_temp.request_of(on_demand);
+
     PERFORM retry_undelivered_notifications();
 
     PERFORM pg_temp.expect('failed', failed, 1);
+    PERFORM pg_temp.expect('owner''s own request (TOP-022)', on_demand, 1);
     PERFORM pg_temp.expect('sent but unconfirmed', unconfirmed, 1);
     PERFORM pg_temp.expect('inside the window', in_window, 1);
     PERFORM pg_temp.expect('snooze over', snooze_over, 1);
@@ -86,7 +90,7 @@ BEGIN
     PERFORM pg_temp.expect('owner alert', owner_alert, 0);
     PERFORM pg_temp.expect('viewer alert', viewer_alert, 0);
     PERFORM pg_temp.expect('step 1 reminder', step_one, 0);
-    ASSERT (SELECT COUNT(*) FROM net.sent) = 4, 'nothing else sent';
+    ASSERT (SELECT COUNT(*) FROM net.sent) = 5, 'nothing else sent';
 
     SELECT n.*, cr.receiver_id, cr.family_id INTO s
     FROM net.sent n, checkin_requests cr

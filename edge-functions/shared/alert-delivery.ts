@@ -8,7 +8,8 @@ import type { APNsPayload } from "./apns.ts";
 import { sendFCMNotification } from "./fcm.ts";
 import type { FCMPayload } from "./fcm.ts";
 import { sendSMS } from "./sms.ts";
-import { logError, logInfo, logWarn } from "./logger.ts";
+import { logError, logWarn } from "./logger.ts";
+import { deactivatePushToken } from "./push-tokens.ts";
 import { fanOutAlert } from "./alert-fanout.ts";
 import type { AlertRecipient, FanOutResult } from "./alert-fanout.ts";
 
@@ -49,13 +50,7 @@ export async function deliverAlert(options: {
         ? sendFCMNotification(token.token, message.fcm)
         : sendPushNotification(token.token, message.apns, message.apnsOptions);
     },
-    async deactivateToken(token, userId) {
-      await supabaseAdmin
-        .from("push_tokens")
-        .update({ is_active: false })
-        .eq("token", token.token);
-      logInfo("Deactivated invalid push token", { path, userId, platform: token.platform });
-    },
+    deactivateToken: deactivatePushToken,
     async getPhone(userId) {
       const { data, error } = await supabaseAdmin
         .from("users")
@@ -67,7 +62,7 @@ export async function deliverAlert(options: {
     },
     async sendSMS(phone, recipient) {
       const sms = await sendSMS(phone, messageFor(recipient).sms);
-      return { success: sms.success, reason: sms.error };
+      return { success: sms.success, reason: sms.error, final: sms.final };
     },
     async writeLog(row) {
       const rowId = existingRowIds?.get(row.user_id);

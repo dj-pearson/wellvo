@@ -5,6 +5,7 @@ import { logError } from "../../shared/logger.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 import { pushToDevices } from "../../shared/alert-fanout.ts";
 import type { ChannelFailure } from "../../shared/alert-fanout.ts";
+import { deactivatePushToken } from "../../shared/push-tokens.ts";
 import { buildPromptLogRow } from "../../shared/escalation-outcome.ts";
 
 interface SendCheckinRequest {
@@ -30,7 +31,7 @@ function lookupFailed(error: { code?: string } | null): boolean {
 export async function handleSendCheckinNotification(req: Request, _auth: AuthResult): Promise<Response> {
   // This function is service-role-only (enforced by server.ts route config)
   const body: SendCheckinRequest = await req.json();
-  const { receiver_id, family_id, type, is_retry, notification_log_id } = body;
+  const { receiver_id, family_id, is_retry, notification_log_id } = body;
 
   // Get the receiver's push tokens with platform info
   const { data: tokens, error: tokenError } = await supabaseAdmin
@@ -55,7 +56,9 @@ export async function handleSendCheckinNotification(req: Request, _auth: AuthRes
   // right window (US-IOS138). Online answers don't need it (the server reads it
   // off the request), so it is only ever a hint, never authoritative.
   const retryLogId = is_retry ? notification_log_id : undefined;
-  let request: { id: string; slot_key: string | null } | null;
+  let request:
+    | { id: string; slot_key: string | null; type?: SendCheckinRequest["type"]; requested_by?: string }
+    | null;
   let requestError: { code?: string } | null;
   if (retryLogId) {
     const { data: logRow, error: logRowError } = await supabaseAdmin
@@ -69,7 +72,7 @@ export async function handleSendCheckinNotification(req: Request, _auth: AuthRes
     if (logRow?.checkin_request_id) {
       ({ data: request, error: requestError } = await supabaseAdmin
         .from("checkin_requests")
-        .select("id, slot_key")
+        .select("id, slot_key, type, requested_by")
         .eq("id", logRow.checkin_request_id)
         .eq("status", "pending")
         .maybeSingle());
@@ -132,11 +135,14 @@ export async function handleSendCheckinNotification(req: Request, _auth: AuthRes
     return recorded ? json({ error: "No active push tokens for receiver" }, 404) : notRecorded();
   }
 
-  // Get the receiver's display name
+  // The retry job says "scheduled" for every prompt. Repeat an on-demand one as
+  // what it was: from the owner, not "Good morning!" at whatever hour it is.
+  const type = request?.type ?? body.type;
+  const nameOf = (type === "on_demand" && request?.requested_by) || receiver_id;
   const { data: user } = await supabaseAdmin
     .from("users")
     .select("display_name")
-    .eq("id", receiver_id)
+    .eq("id", nameOf)
     .single();
 
   // Fetch receiver_mode from receiver_settings via family_members
@@ -178,14 +184,10 @@ export async function handleSendCheckinNotification(req: Request, _auth: AuthRes
       t.platform === "android"
         ? sendFCMNotification(t.token, fcmPayload)
         // Default to APNs (ios or unknown platform)
-        : sendPushNotification(t.token, apnsPayload, { collapseId: `checkin-${family_id}` }),
-    async (t) => {
-      await supabaseAdmin
-        .from("push_tokens")
-        .update({ is_active: false })
-        .eq("token", t.token);
-      console.log(`Deactivated invalid ${t.platform} token for user ${receiver_id}`);
-    },
+        : sendPushNotification(t.token, apnsPayload, {
+          collapseId: `${type === "on_demand" ? "ondemand" : "checkin"}-${family_id}`,
+        }),
+    (t) => deactivatePushToken(t, receiver_id),
   );
 
   // A prompt that failed is retried from its log row. Without one, ask the

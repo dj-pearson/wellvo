@@ -22,6 +22,8 @@ export interface SendResult {
   success: boolean;
   statusCode?: number;
   reason?: string;
+  /** The same send would fail again, so nothing should retry it. */
+  final?: boolean;
 }
 
 export interface AlertLogRow {
@@ -61,6 +63,8 @@ export interface FanOutResult {
   retryable: boolean;
   /** Same, counting only the people no channel reached. */
   unreachedRetryable: boolean;
+  /** A text was refused for good. Not retryable, but not "nothing to try" either. */
+  smsRefused: boolean;
 }
 
 export const LOG_TYPE: Record<AlertRecipient["role"], AlertLogRow["type"]> = {
@@ -73,6 +77,7 @@ export const LOG_TYPE: Record<AlertRecipient["role"], AlertLogRow["type"]> = {
 export interface ChannelFailure {
   reason: string;
   retryable: boolean;
+  smsRefused?: boolean;
 }
 
 /** One provider that never answers must not hold up everyone else's alert. */
@@ -99,11 +104,21 @@ export function selectAlertRecipients(
   return recipients;
 }
 
-/** The provider says this token will never work again. */
+/**
+ * The provider says this token will never work again.
+ *
+ * Only what names the token counts. Not every APNs 400: most mean the request
+ * was wrong. Not a bare FCM 404 either: a wrong project id answers one too. And
+ * not FCM's INVALID_ARGUMENT, which a bad payload also gets.
+ */
 export function isDeadToken(result: SendResult): boolean {
-  return result.statusCode === 410 ||
-    result.reason === "NOT_FOUND" ||
-    result.reason === "UNREGISTERED";
+  if (result.success) return false;
+  // APNs Unregistered and ExpiredToken. FCM never answers 410.
+  if (result.statusCode === 410) return true;
+  if (result.statusCode === 400) {
+    return result.reason === "BadDeviceToken" || result.reason === "DeviceTokenNotForTopic";
+  }
+  return result.reason === "UNREGISTERED";
 }
 
 function errorText(error: unknown): string {
@@ -187,9 +202,13 @@ async function trySMS(r: AlertRecipient, deps: AlertDeps, ms: number): Promise<C
     const phone = await withTimeout(deps.getPhone(r.userId), ms);
     if (!phone) return { reason: "SMS: no phone number on file", retryable: false };
     const result = await withTimeout(deps.sendSMS(phone, r), ms);
-    return result.success
-      ? null
-      : { reason: `SMS failed: ${result.reason || "unknown error"}`, retryable: true };
+    if (result.success) return null;
+    const refused = result.final === true;
+    return {
+      reason: `SMS failed: ${result.reason || "unknown error"}`,
+      retryable: !refused,
+      smsRefused: refused,
+    };
   } catch (error) {
     return { reason: `SMS failed: ${errorText(error)}`, retryable: true };
   }
@@ -226,6 +245,7 @@ export async function fanOutAlert(
   const ms = options.timeoutMs ?? SEND_TIMEOUT_MS;
   let retryable = false;
   let unreachedRetryable = false;
+  let smsRefused = false;
   const rows = await Promise.all(recipients.map(async (r) => {
     const channels = await Promise.all([
       tryPush(r, deps, ms),
@@ -236,6 +256,7 @@ export async function fanOutAlert(
       retryable = true;
       if (row.status === "failed") unreachedRetryable = true;
     }
+    if (channels.some((c) => c?.smsRefused)) smsRefused = true;
     await deps.writeLog(row).catch(() => {});
     return row;
   }));
@@ -244,5 +265,6 @@ export async function fanOutAlert(
     reached: rows.filter((r) => r.status === "sent").length,
     retryable,
     unreachedRetryable,
+    smsRefused,
   };
 }

@@ -27,18 +27,34 @@ export interface SMSResult {
   success: boolean;
   sid?: string;
   error?: string;
+  /** Sending the same text again would fail the same way. */
+  final?: boolean;
 }
+
+/**
+ * Twilio codes (https://www.twilio.com/docs/api/errors) that name this number or
+ * our reach to it, so a retry minutes later gets the same answer. Anything else,
+ * throttling and outages included, stays retryable.
+ */
+const FINAL_TWILIO_CODES = new Set([
+  21211, // invalid 'To' number
+  21265, // 'To' is a short code
+  21408, // region not enabled on the account
+  21610, // the recipient opted out
+  21612, // no route from our sender to this number
+  21614, // not a mobile number
+]);
 
 export async function sendSMS(to: string, body: string): Promise<SMSResult> {
   if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !hasSender) {
     console.warn("SMS: Twilio credentials not configured, skipping SMS");
-    return { success: false, error: "Twilio not configured" };
+    return { success: false, error: "Twilio not configured", final: true };
   }
 
   // Normalize phone number
   const normalizedTo = normalizePhone(to);
   if (!normalizedTo) {
-    return { success: false, error: "Invalid phone number" };
+    return { success: false, error: "Invalid phone number", final: true };
   }
 
   const url = `https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Messages.json`;
@@ -72,6 +88,7 @@ export async function sendSMS(to: string, body: string): Promise<SMSResult> {
     return {
       success: false,
       error: result.message || `HTTP ${response.status}`,
+      final: FINAL_TWILIO_CODES.has(result.code),
     };
   } catch (error) {
     return {
