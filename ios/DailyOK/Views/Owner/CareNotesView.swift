@@ -211,7 +211,9 @@ final class CareNotesViewModel: ObservableObject {
     @Published var notes: [CareNote] = []
     @Published var isLoading = true
     @Published var isSaving = false
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     /// True when the last load failed — lets the view show an error + retry
     /// instead of the "No notes yet" empty state (US-IOS102).
     @Published var loadFailed = false

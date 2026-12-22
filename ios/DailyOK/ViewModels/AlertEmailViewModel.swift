@@ -30,7 +30,9 @@ final class AlertEmailViewModel: ObservableObject {
     @Published private(set) var isOn = false
     @Published private(set) var address: String?
     @Published private(set) var isSaving = false
-    @Published private(set) var errorMessage: String?
+    @Published private(set) var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
 
     private let dependencies: AlertEmailDependencies
     private var saveCount = 0

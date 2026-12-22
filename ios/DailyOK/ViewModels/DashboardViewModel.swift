@@ -94,7 +94,7 @@ final class DashboardViewModel: ObservableObject {
     @Published var alerts: [DailyOKAlert] = []
     @Published var isLoading = false
     @Published var errorMessage: String? {
-        didSet { if errorMessage != nil { ReviewPromptService.shared.recordTrouble(.error) } }
+        didSet { ReviewPromptService.noteError(errorMessage) }
     }
     /// Set when "check on them now" got to nobody.
     @Published var unreachedPrompt: UnreachedPrompt? {

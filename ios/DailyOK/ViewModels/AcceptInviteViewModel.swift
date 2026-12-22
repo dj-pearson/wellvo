@@ -28,7 +28,9 @@ struct AcceptInviteDependencies {
 final class AcceptInviteViewModel: ObservableObject {
     @Published private(set) var step: InviteStep = .closed
     @Published private(set) var isWorking = false
-    @Published private(set) var errorMessage: String?
+    @Published private(set) var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     @Published var code = ""
 
     private var source: InviteSource?

@@ -9,7 +9,9 @@ struct FamilyView: View {
     @State private var isLoading = false
     @State private var showTransferAlert = false
     @State private var transferTarget: FamilyMember?
-    @State private var errorMessage: String?
+    @State private var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     @State private var memberToRemove: FamilyMember?
     @State private var showRemoveConfirmation = false
     @State private var showPaywall = false
@@ -620,7 +622,9 @@ struct InviteReceiverSheet: View {
     @State private var phone = ""
     @State private var checkinTime = Date()
     @State private var isLoading = false
-    @State private var errorMessage: String?
+    @State private var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     @State private var inviteSent = false
     @State private var showSetupGuide = false
     /// Drives the native Messages composer once the invite record exists.

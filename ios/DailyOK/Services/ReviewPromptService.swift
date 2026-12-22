@@ -47,9 +47,11 @@ enum ReviewEvidence {
     }
 
     /// Step 1 reminds the person again; from step 2 someone else has been alerted.
+    /// One still pending is waited for, or was missed with alerts off or stood down:
+    /// the server never marks those as missed.
     static func hasMiss(_ requests: [Request]) -> Bool {
         requests.contains { request in
-            request.status == "missed" || request.status == "expired" || (request.escalation_step ?? 0) >= 2
+            request.status != "checked_in" || (request.escalation_step ?? 0) >= 2
         }
     }
 
@@ -167,6 +169,11 @@ final class ReviewPromptService {
         let until = now().addingTimeInterval(Double(trouble.quietDays) * 86_400)
         if let current = defaults.object(forKey: Key.quietUntil) as? Date, current >= until { return }
         defaults.set(until, forKey: Key.quietUntil)
+    }
+
+    /// For the `didSet` of an error that a screen shows.
+    static func noteError(_ message: String?) {
+        if message != nil { shared.recordTrouble(.error) }
     }
 
     /// Shared throttle: never twice on the same app version, and never within

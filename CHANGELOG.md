@@ -48,7 +48,7 @@ commit the App Store's 1.0.8 was built from; how that was worked out is in
 - The check-in button and other main buttons fit at the largest text sizes (a33056f,
   8e886ac), and iPad screens have a readable width (0ec3fdb).
 - The App Store rating prompt comes only after a good week, and never to someone who
-  only checks in for others (TOP-018; 6a4857d had removed it from their screen).
+  only checks in (TOP-018; 6a4857d had removed it from their screen).
 
 ### Fixed
 

@@ -108,7 +108,7 @@ is **No** for every line.
 | Device ID | Yes | App Functionality | Yes | Same (push token) |
 | Purchase History | Yes | App Functionality | Yes | Same type; now with Apple's signed receipt |
 | Product Interaction | Yes | App Functionality, Analytics | Yes | Same |
-| Crash Data, Performance Data | Yes | App Functionality | No | Same |
+| Crash Data, Performance Data | Yes | App Functionality, Analytics | No | Same |
 
 - **Why Precise.** The app rounds to three decimals, about 110 m. Apple's definition of Precise
   is "the same or greater resolution as a latitude and longitude with three or more decimal
@@ -216,9 +216,9 @@ Rules, in `ios/DailyOK/Services/ReviewPromptService.swift`:
 - **Asked:** an owner on the dashboard, or a "For myself" user on their home, after a 7-day
   streak or a week in which every scheduled day was answered (at least 3).
 - **Never asked:** someone who only checks in, or a viewer, who can't read missed requests.
-- **Not asked** when anyone in the family missed a check-in in the last 7 days, asked for help or
-  a call in that time, or is being waited for; for a day after an error; for 7 days after a
-  request for help from this phone, sent or not; while a check-in can still be undone; or when
-  the week can't be read.
+- **Not asked** when anyone in the family missed a check-in in the last 7 days (with alerts off
+  or stood down too), asked for help or a call in that time, or is being waited for; for a day
+  after an error; for 7 days after a request for help from this phone, sent or not; while a
+  check-in can still be undone; or when the week can't be read.
 - **When:** after 10 calm seconds with no other screen open, never from a tap. Once per version,
   at least 122 days apart. Apple shows it at most three times in 365 days.

@@ -77,6 +77,8 @@ final class ReviewPromptServiceTests: XCTestCase {
         XCTAssertTrue(ReviewEvidence.hasMiss([request("checked_in"), request("missed", step: 3)]))
         XCTAssertTrue(ReviewEvidence.hasMiss([request("expired")]), "Nobody answered it")
         XCTAssertTrue(ReviewEvidence.hasMiss([request("checked_in", step: 2)]), "Answered only after someone was alerted")
+        XCTAssertTrue(ReviewEvidence.hasMiss([request("checked_in"), request("pending")]),
+                      "Alerts are off or were stood down, so it was never marked missed")
         XCTAssertFalse(ReviewEvidence.hasMiss([request("checked_in"), request("checked_in", step: 1), request("checked_in", step: nil)]))
         XCTAssertFalse(ReviewEvidence.hasMiss([]))
     }
@@ -123,6 +125,38 @@ final class ReviewPromptServiceTests: XCTestCase {
         XCTAssertFalse(makeService().isGoodMoment(for: .owner, weeks: [streak]))
         XCTAssertFalse(makeService(daysLater: 0.9).isGoodMoment(for: .owner, weeks: [streak]))
         XCTAssertTrue(makeService(daysLater: 1.1).isGoodMoment(for: .owner, weeks: [streak]))
+    }
+
+    /// A failed purchase or setting is followed by a visit to the dashboard.
+    func testAnErrorOnAnyScreenKeepsItQuiet() {
+        let key = "reviewPrompt.quietUntil"
+        let real = UserDefaults.standard
+        let before = real.object(forKey: key)
+        defer { real.set(before, forKey: key) }
+
+        let dashboard = DashboardViewModel()
+        let solo = SoloHomeViewModel()
+        let auth = AuthViewModel(bootstrap: false)
+        let receiver = ReceiverViewModel()
+        let store = SubscriptionService.shared
+        let storeError = store.errorMessage
+        defer { store.errorMessage = storeError }
+        let screens: [(String, (String?) -> Void)] = [
+            ("dashboard", { dashboard.errorMessage = $0 }),
+            ("check-in", { receiver.errorMessage = $0 }),
+            ("snooze, undo or mood", { receiver.actionMessage = $0 }),
+            ("For myself", { solo.errorMessage = $0 }),
+            ("purchase", { store.errorMessage = $0 }),
+            ("account", { auth.errorMessage = $0 }),
+            ("account deletion", { auth.accountDeletionError = $0 }),
+        ]
+        for (name, show) in screens {
+            real.removeObject(forKey: key)
+            show(nil)
+            XCTAssertNil(real.object(forKey: key), "\(name): clearing an error is not one")
+            show("It didn't work")
+            XCTAssertNotNil(real.object(forKey: key), name)
+        }
     }
 
     func testAnErrorDoesNotShortenTheQuietAfterAHelpRequest() {

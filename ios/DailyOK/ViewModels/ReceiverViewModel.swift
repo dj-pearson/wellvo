@@ -47,11 +47,13 @@ final class ReceiverViewModel: ObservableObject {
     /// A failed CHECK-IN. The home screen pairs it with "Try Again", which
     /// checks in — so only check-in failures may set it.
     @Published var errorMessage: String? {
-        didSet { if errorMessage != nil { ReviewPromptService.shared.recordTrouble(.error) } }
+        didSet { ReviewPromptService.noteError(errorMessage) }
     }
     /// A failed snooze or undo. Shown without a retry button: "Try Again" on a
     /// failed snooze used to check the receiver in.
-    @Published var actionMessage: String?
+    @Published var actionMessage: String? {
+        didSet { ReviewPromptService.noteError(actionMessage) }
+    }
     /// Today's check-in is saved on this phone but not yet sent (offline). The
     /// home screen says so instead of "Your family has been notified".
     @Published var checkInSavedOffline = false

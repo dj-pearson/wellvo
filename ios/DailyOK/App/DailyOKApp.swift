@@ -166,7 +166,12 @@ struct DailyOKApp: App {
                 message: message,
                 isFailure: isFailure
             )
-            if isFailure { DailyOKHaptics.error() } else { DailyOKHaptics.success() }
+            if isFailure {
+                DailyOKHaptics.error()
+                ReviewPromptService.shared.recordTrouble(.error)
+            } else {
+                DailyOKHaptics.success()
+            }
         }
     }
 

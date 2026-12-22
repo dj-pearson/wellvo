@@ -12,7 +12,9 @@ struct HistoryView: View {
     @State private var showPDFShare = false
     @State private var pdfData: Data?
     @State private var isExporting = false
-    @State private var exportError: String?
+    @State private var exportError: String? {
+        didSet { ReviewPromptService.noteError(exportError) }
+    }
     /// Set when the check-in history fetch fails, so a network error renders a
     /// distinct "couldn't load" + Retry surface instead of the genuine
     /// "no check-in history yet" empty state (which falsely implies the receiver

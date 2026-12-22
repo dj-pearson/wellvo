@@ -13,7 +13,9 @@ struct CaregiverDigestView: View {
     @State private var hour: Int = 8
     @State private var isLoading = true
     @State private var showSaved = false
-    @State private var errorMessage: String?
+    @State private var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     /// True when the current preference couldn't be read. Saving is blocked while
     /// set so a failed load can't overwrite the real server value with defaults.
     @State private var loadFailed = false
