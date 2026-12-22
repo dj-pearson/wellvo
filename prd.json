@@ -5735,7 +5735,7 @@
       ],
       "priority": 204,
       "passes": false,
-      "notes": "OPEN. iOS. Depends on TOP-005, TOP-016 and TOP-024 (adding a friend). Needs the iOS Tests workflow."
+      "notes": "BUILT 2026-12-22 (wave 6). Compiles; AppHomeTests, SoloFamilyTests and FamilyViewersTests (30) pass in iOS Tests run 50967713061. Waiting on someone looking at the screens: start choice, setup, friends, solo home, at the largest text size; force-quit at the friend step and reopen. Needs 00065, 00066 and /family-viewers live before the build reaches users."
     },
     {
       "id": "TOP-018",
@@ -5791,8 +5791,8 @@
         "The cron owner and service_role keep access, asserted by test"
       ],
       "priority": 208,
-      "passes": false,
-      "notes": "OPEN. DB. Migration 00068. Runs after the other migrations so it covers their functions."
+      "passes": true,
+      "notes": "DONE 2026-12-22 (wave 6). 00068 plus an explicit allow list of client RPCs in supabase/tests/test_client_function_access.sql: add new client RPCs there. 00068 stops with a hint, changing nothing, if production's function owner or cron jobs are not visible to the migrating role."
     },
     {
       "id": "TOP-022",
@@ -5820,8 +5820,8 @@
         "Unit tests cover each; the iOS Tests workflow passes"
       ],
       "priority": 210,
-      "passes": false,
-      "notes": "OPEN. iOS + Android + DB. Depends on TOP-005, TOP-008, TOP-022. Found reviewing wave 3."
+      "passes": true,
+      "notes": "DONE 2026-12-22 (wave 6). CheckInPrompt.swift, OnDemandCheckInResult.swift, 00067; Android dialog. CheckInPromptTests (14) and OnDemandCheckInResultTests (8) pass in iOS Tests run 50967713061. Check-ins from the widget, Siri and the watch still carry no window."
     },
     {
       "id": "TOP-024",
@@ -5836,7 +5836,7 @@
       ],
       "priority": 211,
       "passes": true,
-      "notes": "DONE 2026-12-22 (wave 5), server and Android; the Swift part waits for the iOS Tests workflow. 00066, POST /family-viewers (JSON in its header comment). Friends need an app that sends accepts_viewer. One free friend for solo families: solo_free_viewers(), the operator to confirm. Leaving solo mode on the free plan removes the friend: the screen must warn."
+      "notes": "DONE 2026-12-22 (wave 5), Swift included (iOS Tests run 50961555184). 00066, POST /family-viewers (JSON in its header comment). Friends need an app that sends accepts_viewer. One free friend for solo families: solo_free_viewers(), the operator to confirm. Leaving solo mode on the free plan removes the friend: the screen must warn."
     },
     {
       "id": "TOP-025",

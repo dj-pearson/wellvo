@@ -4842,3 +4842,17 @@ background, offline queue without network lookups, stale reminders).
   gradle ok; website build ok, 241 tests passed.
   Added TOP-026 (account deletion on iOS) and TOP-027 (accept a viewer invite
   when you already have a home).
+
+================================================================================
+2026-12-22 - Top-ten loop, wave 6
+================================================================================
+
+  TOP-017: BUILT - 'For myself' on iOS; waiting on a look at the screens
+  TOP-021: DONE - internal database jobs run only as the server (00068)
+  TOP-023: DONE - iOS later windows, unreached phones shown to owners (00067)
+  Review caught: a late answer to a missed window counted as the next one, whose
+  prompt was then never sent (both apps); no notification request after leaving
+  'For myself' setup early; a snooze that worked without signing in.
+  Merge caught: SettingsView too large for the compiler. Split into sections.
+  Combined: deno 356 passed; 69 migrations, 15 SQL test files ok; gradle ok;
+  iOS Tests run 50967713061 success, 329 tests.
