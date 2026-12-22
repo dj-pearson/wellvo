@@ -78,12 +78,6 @@
 -dontwarn com.google.android.gms.**
 
 # ============================================================
-# Google Play Billing
-# ============================================================
--keep class com.android.vending.billing.** { *; }
--keep class com.android.billingclient.** { *; }
-
-# ============================================================
 # Google Play Services Location
 # ============================================================
 -keep class com.google.android.gms.location.** { *; }

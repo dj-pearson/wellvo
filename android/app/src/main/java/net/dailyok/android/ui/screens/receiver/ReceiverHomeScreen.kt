@@ -5,11 +5,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
@@ -41,6 +44,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +93,7 @@ import net.dailyok.android.data.models.Mood
 import net.dailyok.android.data.models.displayName
 import net.dailyok.android.data.models.emoji
 import net.dailyok.android.services.OfflineCheckInService
+import net.dailyok.android.ui.components.DeleteAccountDialog
 import net.dailyok.android.viewmodels.AuthViewModel
 import net.dailyok.android.viewmodels.ReceiverViewModel
 
@@ -106,6 +111,8 @@ fun ReceiverHomeScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var showSignOutConfirmation by remember { mutableStateOf(false) }
     var showCelebration by remember { mutableStateOf(false) }
+    var showDeleteAccount by remember { mutableStateOf(false) }
+    var showUrgentHelp by rememberSaveable { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -151,6 +158,16 @@ fun ReceiverHomeScreen(
     LayoutBox(modifier = Modifier.fillMaxSize()) {
     AmbientBackground(tone = if (state.hasCheckedInToday) AmbientTone.Calm else AmbientTone.Warm)
     Column(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+    val viewport = maxHeight
+    // At least the height of the screen, so the content is centred when it fits
+    // and scrolls when it doesn't (small phones, large text).
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .heightIn(min = viewport)
+    ) {
         // Offline banner
         if (isOffline) {
             GlassCard(
@@ -208,15 +225,17 @@ fun ReceiverHomeScreen(
         }
 
         // Above the states below, so a reload can't hide how a request ended.
-        UrgentStatusCard(
+        if (!showUrgentHelp) UrgentStatusCard(
             state = state.urgent,
+            contact = state.urgentContact,
             onRetry = viewModel::retryUrgentRequest,
             onDismiss = viewModel::dismissUrgentResult,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         )
 
+        Spacer(modifier = Modifier.weight(1f))
         Box(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
         when {
@@ -271,7 +290,34 @@ fun ReceiverHomeScreen(
             }
         }
         }
+        Spacer(modifier = Modifier.weight(1f))
     }
+    }
+        NeedHelpBar(
+            onOpen = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                // The sheet may have been closed before its result came in.
+                viewModel.clearSentRequest()
+                showUrgentHelp = true
+            }
+        )
+    }
+
+        if (showUrgentHelp) {
+            UrgentHelpSheet(
+                state = state.urgent,
+                contact = state.urgentContact,
+                onSend = { viewModel.sendUrgentRequest(it) },
+                onRetry = viewModel::retryUrgentRequest,
+                onReset = viewModel::dismissUrgentResult,
+                onClose = {
+                    showUrgentHelp = false
+                    // A result that was seen is done with. One that failed stays on
+                    // the home screen until it is retried or put away.
+                    viewModel.clearSentRequest()
+                }
+            )
+        }
 
         // Discreet top-right menu — sign out + link into Android app
         // notification settings. Overlay so it's reachable from either the
@@ -312,12 +358,24 @@ fun ReceiverHomeScreen(
                     showSignOutConfirmation = true
                 }
             )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.delete_account_title)) },
+                leadingIcon = { Icon(Icons.Default.DeleteForever, contentDescription = null) },
+                onClick = {
+                    menuExpanded = false
+                    showDeleteAccount = true
+                }
+            )
         }
 
         CelebrationOverlay(
             visible = showCelebration,
             onComplete = { showCelebration = false }
         )
+    }
+
+    if (showDeleteAccount) {
+        DeleteAccountDialog(onDismiss = { showDeleteAccount = false }, viewModel = authViewModel)
     }
 
     if (showSignOutConfirmation) {
@@ -496,9 +554,7 @@ private fun CheckedInState(
         if (urgentResponse != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .padding(24.dp)
-            .verticalScroll(rememberScrollState())
+        modifier = Modifier.padding(24.dp)
     ) {
         AnimatedVisibility(
             visible = true,

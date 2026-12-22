@@ -263,6 +263,8 @@ class AuthViewModel @Inject constructor(
 
     /** Invite / auto-join abandoned: back to the start choice. */
     fun onJoinCancelled() {
+        // Auto-join already put them in a family, whatever became of the link.
+        if (_pendingAutoJoin.value != null) return onJoinedResolveRole()
         _pendingAutoJoin.value = null
         _setupChoice.value = SetupChoice.None
         if (_membership.value !is Membership.Member) _membership.value = Membership.None
@@ -482,6 +484,29 @@ class AuthViewModel @Inject constructor(
             // Before the session goes: deactivating the token needs it.
             pushNotificationService.onSignedOut()
             authService.signOut()
+            resetSessionState()
+            _uiState.value = AuthUiState()
+        }
+    }
+
+    /** Deletes the account and signs out. On failure, `errorMessage` says so. */
+    fun deleteAccount() {
+        if (_uiState.value.isLoading) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
+            try {
+                authService.deleteAccount()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    errorMessage = "Your account was not deleted. Check your connection and try again."
+                )
+                return@launch
+            }
+            biometricService.reset()
+            pushNotificationService.onSignedOut()
             resetSessionState()
             _uiState.value = AuthUiState()
         }

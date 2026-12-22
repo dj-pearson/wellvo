@@ -7,13 +7,19 @@ import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import net.dailyok.android.data.models.CheckIn
 import net.dailyok.android.data.models.CheckInRequest
 import net.dailyok.android.data.models.CheckInResponseType
+import net.dailyok.android.data.models.UrgentContact
 import net.dailyok.android.data.models.UrgentFailure
 import net.dailyok.android.data.models.UrgentKind
 import net.dailyok.android.data.models.UrgentState
@@ -33,6 +39,7 @@ import net.dailyok.android.services.AnalyticsService
 import net.dailyok.android.services.BackgroundReporting
 import net.dailyok.android.services.CheckInService
 import net.dailyok.android.services.OfflineCheckInService
+import net.dailyok.android.services.UrgentContacts
 import net.dailyok.android.util.CheckInSlots
 import androidx.compose.runtime.Immutable
 import javax.inject.Inject
@@ -60,7 +67,9 @@ data class ReceiverUiState(
     val showKidResponseButtons: Boolean = false,
     val streakDays: Int = 0,
     val consistencyPercent: Int = 0,
-    val urgent: UrgentState = UrgentState.Idle
+    val urgent: UrgentState = UrgentState.Idle,
+    /** Who to phone when a request does not get through. */
+    val urgentContact: UrgentContact? = null
 ) {
     /**
      * Today's latest response, when it asked for help or a call. The server keeps
@@ -76,7 +85,8 @@ class ReceiverViewModel @Inject constructor(
     private val checkInService: CheckInService,
     private val offlineCheckInService: OfflineCheckInService,
     private val analyticsService: AnalyticsService,
-    private val backgroundReporting: BackgroundReporting
+    private val backgroundReporting: BackgroundReporting,
+    private val urgentContacts: UrgentContacts
 ) : ViewModel() {
 
     val isOffline: StateFlow<Boolean> = offlineCheckInService.isOffline
@@ -109,6 +119,7 @@ class ReceiverViewModel @Inject constructor(
      * this it still says "You're all set!" when the next window comes round.
      */
     fun refresh() {
+        clearSentRequest(olderThanMs = SENT_SHOWN_MS)
         if (loadJob?.isActive == true) return
         val state = _uiState.value
         loadReceiverState(quiet = state.familyId != null && state.errorMessage == null)
@@ -128,6 +139,10 @@ class ReceiverViewModel @Inject constructor(
                     return@launch
                 }
 
+                if (_uiState.value.urgentContact == null) {
+                    _uiState.value = _uiState.value.copy(urgentContact = urgentContacts.saved(userId))
+                }
+
                 val member = supabase.postgrest.from("family_members")
                     .select {
                         filter { eq("user_id", userId) }
@@ -142,6 +157,13 @@ class ReceiverViewModel @Inject constructor(
                         errorMessage = "No family membership found."
                     )
                     return@launch
+                }
+
+                // All a request for help needs, so it does not wait for the rest.
+                _uiState.value = _uiState.value.copy(familyId = member.familyId, receiverId = userId)
+                viewModelScope.launch {
+                    val contact = urgentContacts.refresh(member.familyId, userId)
+                    _uiState.value = _uiState.value.copy(urgentContact = contact)
                 }
 
                 val settings = supabase.postgrest.from("receiver_settings")
@@ -477,21 +499,19 @@ class ReceiverViewModel @Inject constructor(
      */
     fun sendUrgentRequest(kind: UrgentKind, kidResponseType: String? = null) {
         if (_uiState.value.urgent is UrgentState.Sending) return
-        val state = _uiState.value
         urgentKidResponseType = kidResponseType
-        val familyId = state.familyId
-        val receiverId = state.receiverId
         val wasOnline = offlineCheckInService.hasNetworkConnectivity()
-        if (familyId == null || receiverId == null) {
-            _uiState.value = state.copy(
-                urgent = UrgentState.NotSent(kind, if (wasOnline) UrgentFailure.Failed else UrgentFailure.Offline)
-            )
-            return
-        }
-        answersGiven++
-        _uiState.value = state.copy(urgent = UrgentState.Sending(kind), showKidResponseButtons = false)
+        _uiState.value = _uiState.value.copy(urgent = UrgentState.Sending(kind), showKidResponseButtons = false)
 
         viewModelScope.launch {
+            val (familyId, receiverId) = whoIsAsking() ?: run {
+                _uiState.value = _uiState.value.copy(
+                    urgent = UrgentState.NotSent(kind, if (wasOnline) UrgentFailure.Failed else UrgentFailure.Offline)
+                )
+                return@launch
+            }
+            answersGiven++
+            val cutLoadShort = loadJob?.isActive == true
             try {
                 val result = checkInService.sendUrgentResponse(
                     kind = kind,
@@ -520,7 +540,47 @@ class ReceiverViewModel @Inject constructor(
                     urgent = UrgentState.NotSent(kind, UrgentFailure.from(e, wasOnline))
                 )
             }
+            if (_uiState.value.urgent is UrgentState.Sent) sentAtMs = System.currentTimeMillis()
+            // The answer made that load stop early, so the rest of the screen is missing.
+            if (cutLoadShort) {
+                loadJob?.join()
+                refresh()
+            }
         }
+    }
+
+    /**
+     * The family and receiver, waiting for them when someone asks for help before the
+     * screen has loaded, and loading again when that failed.
+     */
+    private suspend fun whoIsAsking(): Pair<String, String>? {
+        fun ids(state: ReceiverUiState) = state.familyId?.let { family -> state.receiverId?.let { family to it } }
+        suspend fun idsFrom(load: Job?): Pair<String, String>? = coroutineScope {
+            val known = async { uiState.first { ids(it) != null } }
+            select {
+                known.onAwait { ids(it) }
+                load?.onJoin { ids(uiState.value) }
+            }.also { known.cancel() }
+        }
+        ids(_uiState.value)?.let { return it }
+        return withTimeoutOrNull(WHO_IS_ASKING_WAIT_MS) {
+            loadJob?.takeIf { it.isActive }?.let { idsFrom(it) } ?: run {
+                loadReceiverState()
+                idsFrom(loadJob)
+            }
+        }
+    }
+
+    private var sentAtMs = 0L
+
+    /**
+     * Drop a "sent" result that no longer answers what is being asked now, so an
+     * earlier request is never mistaken for a new one. Results that were not sent stay.
+     */
+    fun clearSentRequest(olderThanMs: Long = 0) {
+        if (_uiState.value.urgent !is UrgentState.Sent) return
+        if (System.currentTimeMillis() - sentAtMs < olderThanMs) return
+        dismissUrgentResult()
     }
 
     fun retryUrgentRequest() {
@@ -622,5 +682,8 @@ class ReceiverViewModel @Inject constructor(
 
     private companion object {
         const val KID_SOS = "sos"
+        const val WHO_IS_ASKING_WAIT_MS = 15_000L
+        /** "Sent" must not still be on screen hours later. */
+        const val SENT_SHOWN_MS = 10 * 60 * 1000L
     }
 }

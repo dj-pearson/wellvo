@@ -1,5 +1,5 @@
 [versions]
-agp = "8.7.3"
+agp = "8.9.3"  # 8.9.1 is the first that supports API 36
 kotlin = "2.1.0"
 coreKtx = "1.15.0"
 lifecycleRuntimeKtx = "2.8.7"
@@ -21,6 +21,7 @@ googleId = "1.1.1"
 firebaseBom = "33.7.0"
 googleServices = "4.4.2"
 billingKtx = "7.1.1"
+installReferrer = "2.2"
 playServicesLocation = "21.3.0"
 workRuntime = "2.10.0"
 splashscreen = "1.0.1"
@@ -29,7 +30,7 @@ mockk = "1.13.13"
 coroutinesTest = "1.9.0"
 turbine = "1.2.0"
 robolectric = "4.14.1"
-sqlcipher = "4.10.0"  # sqlcipher-android 4.22.0 needs compileSdk 36; 4.10.0 works with our compileSdk 35
+sqlcipher = "4.10.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -67,6 +68,7 @@ google-id = { group = "com.google.android.libraries.identity.googleid", name = "
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
 firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging-ktx" }
 billing-ktx = { group = "com.android.billingclient", name = "billing-ktx", version.ref = "billingKtx" }
+install-referrer = { group = "com.android.installreferrer", name = "installreferrer", version.ref = "installReferrer" }
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
 work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workRuntime" }
 hilt-androidx-compiler = { group = "androidx.hilt", name = "hilt-compiler", version.ref = "hiltNavigationCompose" }

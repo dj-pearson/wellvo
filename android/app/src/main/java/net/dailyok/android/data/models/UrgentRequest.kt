@@ -2,6 +2,7 @@ package net.dailyok.android.data.models
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
+import kotlinx.serialization.Serializable
 import net.dailyok.android.R
 import net.dailyok.android.network.DailyOKError
 
@@ -80,3 +81,25 @@ data class UrgentSendResult(
     val alerted: Boolean?,
     val checkIn: CheckIn?
 )
+
+/** The person the receiver can phone when a request does not get through. */
+@Immutable
+@Serializable
+data class UrgentContact(val name: String, val phone: String) {
+
+    companion object {
+        /** What to dial, or null when [phone] has no digits. */
+        fun dialable(phone: String): String? =
+            phone.filter { it == '+' || it in '0'..'9' }.takeIf { number -> number.any { it != '+' } }
+
+        /** The owner if they have a phone number, otherwise the first viewer who does. */
+        fun choose(members: List<FamilyMember>, receiverId: String): UrgentContact? {
+            val others = members.filter { it.userId != receiverId && it.status == MemberStatus.Active }
+            return (others.filter { it.role == UserRole.Owner } + others.filter { it.role == UserRole.Viewer })
+                .firstNotNullOfOrNull { member ->
+                    val user = member.user ?: return@firstNotNullOfOrNull null
+                    user.phone?.takeIf { dialable(it) != null }?.let { UrgentContact(user.displayName, it) }
+                }
+        }
+    }
+}

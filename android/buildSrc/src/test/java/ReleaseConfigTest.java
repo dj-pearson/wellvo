@@ -48,6 +48,24 @@ public class ReleaseConfigTest {
     }
 
     @Test
+    public void everyFlavoursReleaseIsChecked() {
+        for (String flavour : new String[] {"", "Full", "Receiver"}) {
+            for (String task : new String[] {
+                "minify" + flavour + "ReleaseWithR8", "package" + flavour + "Release",
+                "package" + flavour + "ReleaseBundle", "package" + flavour + "ReleaseUniversalApk"
+            }) {
+                assertTrue(task, ReleaseConfig.packagesRelease(task));
+            }
+        }
+        for (String task : new String[] {
+            "packageReceiverDebug", "compileReceiverReleaseKotlin", "testReceiverReleaseUnitTest",
+            "packageReceiverReleaseResources"
+        }) {
+            assertFalse(task, ReleaseConfig.packagesRelease(task));
+        }
+    }
+
+    @Test
     public void onlyAnExplicitTestReleaseGoesWithoutThem() {
         List<String> missing = ReleaseConfig.missing(name -> null);
         assertEquals(ReleaseConfig.REQUIRED, missing);

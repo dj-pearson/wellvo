@@ -18,6 +18,7 @@ import net.dailyok.android.data.models.AppUser
 import net.dailyok.android.data.models.UserRole
 import net.dailyok.android.network.ApiService
 import net.dailyok.android.network.AutoJoinResponse
+import net.dailyok.android.network.AutoJoinResult
 import net.dailyok.android.network.DailyOKError
 import net.dailyok.android.services.AnalyticsService
 import net.dailyok.android.services.AuthService
@@ -90,6 +91,38 @@ class AuthViewModelTest {
         vm.updatePhoneNumber("5551234567")
         assertEquals("5551234567", vm.uiState.value.phoneNumber)
         assertNull(vm.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun `a failed account deletion says so, and a later one signs out`() = runTest {
+        val vm = createViewModel()
+        coEvery { authService.deleteAccount() } throws DailyOKError.Network()
+        vm.deleteAccount()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.errorMessage!!.startsWith("Your account was not deleted."))
+        assertFalse(vm.uiState.value.isLoading)
+
+        coEvery { authService.deleteAccount() } returns Unit
+        vm.deleteAccount()
+        advanceUntilIdle()
+        assertEquals(AuthUiState(), vm.uiState.value)
+        assertEquals(Membership.Resolving, vm.membership.value)
+    }
+
+    @Test
+    fun `backing out of a link after auto-join goes to the family they are in`() = runTest {
+        every { authService.currentUserId() } returns "u1"
+        coEvery { authService.currentMembershipRole() } returnsMany listOf(null, UserRole.Receiver)
+        coEvery { apiService.checkAutoJoinResult(any()) } returns AutoJoinResult("f1", "receiver", null)
+        val vm = createViewModel()
+        vm.resolveMembership()
+        assertEquals(Membership.None, vm.membership.value)
+
+        vm.onJoinCancelled()
+        advanceUntilIdle()
+
+        assertEquals(Membership.Member(UserRole.Receiver), vm.membership.value)
+        assertNull(vm.pendingAutoJoin.value)
     }
 
     @Test

@@ -18,18 +18,35 @@ val isTestRelease = project.findProperty("testRelease") == "true"
 
 android {
     namespace = "net.dailyok.android"
-    compileSdk = 35
+    // Google Play requires API 36 for new apps and updates since 2026-08-31:
+    // https://developer.android.com/google/play/requirements/target-sdk
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "net.dailyok.android"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         // Version strategy: versionCode = MAJOR*10000 + MINOR*100 + PATCH
         // See android/RELEASE.md for details
         versionCode = 10000
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // full:     everything, including owner onboarding and Play Billing.
+    // receiver: for people accepting an invite. No billing, no paywall, no owner
+    //           onboarding: see src/full and src/receiver.
+    // Both use the same applicationId on purpose. They are one Play listing: the
+    // full app later replaces the receiver app as an ordinary update.
+    flavorDimensions += "audience"
+    productFlavors {
+        create("full") {
+            dimension = "audience"
+            isDefault = true
+            proguardFile("proguard-full.pro")
+        }
+        create("receiver") { dimension = "audience" }
     }
 
     signingConfigs {
@@ -105,8 +122,7 @@ val checkReleaseConfig = tasks.register("checkReleaseConfig") {
 
 // Everything that ends in an APK or a bundle. R8 is here so the build stops
 // before the slow part. Compiling and unit-testing the release variant is not.
-val releasePackaging = setOf("minifyReleaseWithR8", "packageRelease", "packageReleaseBundle", "packageReleaseUniversalApk")
-tasks.configureEach { if (name in releasePackaging) dependsOn(checkReleaseConfig) }
+tasks.configureEach { if (ReleaseConfig.packagesRelease(name)) dependsOn(checkReleaseConfig) }
 
 dependencies {
     implementation(libs.androidx.core.ktx)
@@ -153,7 +169,10 @@ dependencies {
     implementation(libs.firebase.messaging)
 
     // Google Play Billing
-    implementation(libs.billing.ktx)
+    "fullImplementation"(libs.billing.ktx)
+
+    // The invite token a Play install link carries
+    implementation(libs.install.referrer)
 
     // Location Services
     implementation(libs.play.services.location)

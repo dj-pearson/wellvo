@@ -28,6 +28,7 @@ import io.github.jan.supabase.postgrest.postgrest
 import javax.inject.Inject
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import net.dailyok.android.services.InstallInvite
 import net.dailyok.android.ui.navigation.AuthState
 import net.dailyok.android.ui.navigation.NotificationContext
 import net.dailyok.android.ui.navigation.UserRole
@@ -35,6 +36,7 @@ import net.dailyok.android.ui.navigation.toModelRole
 import net.dailyok.android.ui.navigation.toNavRole
 import net.dailyok.android.ui.navigation.DailyOKNavHost
 import net.dailyok.android.ui.theme.DailyOKTheme
+import net.dailyok.android.util.InviteToken
 import net.dailyok.android.viewmodels.AuthViewModel
 
 @AndroidEntryPoint
@@ -47,6 +49,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var supabase: SupabaseClient
+
+    @Inject
+    lateinit var installInvite: InstallInvite
 
     @Serializable
     private data class ReceiverPhone(val phone: String? = null)
@@ -66,13 +71,21 @@ class MainActivity : ComponentActivity() {
         handleNotificationIntent(intent)
         handleDeepLinkIntent(intent)
         handleCallIntent(intent)
+        lifecycleScope.launch {
+            // The invite tapped before the app was installed. One tapped since wins.
+            val token = installInvite.pendingToken()
+            if (pendingInviteToken == null) pendingInviteToken = token
+        }
         setContent {
             DailyOKTheme {
                 DailyOKApp(
                     notificationContext = notificationContext,
                     onNotificationHandled = { notificationContext = null },
                     deepLinkInviteToken = pendingInviteToken,
-                    onDeepLinkHandled = { pendingInviteToken = null },
+                    onDeepLinkHandled = {
+                        pendingInviteToken = null
+                        installInvite.clear()
+                    },
                     onAuthReady = { isAuthReady = true }
                 )
             }
@@ -120,7 +133,6 @@ class MainActivity : ComponentActivity() {
     )
 
     private val uuidPattern = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
-    private val hexTokenPattern = Regex("^[0-9a-fA-F]+$")
 
     private fun handleNotificationIntent(intent: Intent?) {
         val type = intent?.getStringExtra("notification_type") ?: return
@@ -155,7 +167,7 @@ class MainActivity : ComponentActivity() {
             val segments = data.pathSegments
             val token = if (segments.size == 2 && segments[0] == "invite") segments[1]
             else data.getQueryParameter("token")
-            if (token != null && isValidInviteToken(token)) {
+            if (token != null && InviteToken.isValid(token)) {
                 pendingInviteToken = token
                 intent?.data = null
             }
@@ -164,15 +176,11 @@ class MainActivity : ComponentActivity() {
         // Handle dailyok://invite?token=<token>
         if (data.scheme == "dailyok" && data.host == "invite") {
             val token = data.getQueryParameter("token")
-            if (token != null && isValidInviteToken(token)) {
+            if (token != null && InviteToken.isValid(token)) {
                 pendingInviteToken = token
                 intent?.data = null
             }
         }
-    }
-
-    private fun isValidInviteToken(token: String): Boolean {
-        return token.length <= 500 && hexTokenPattern.matches(token)
     }
 }
 
@@ -213,7 +221,7 @@ fun DailyOKApp(
     // whoever signs in next. (A cold start from a link goes Loading ->
     // Unauthenticated and keeps its token for the sign-in that follows.)
     var wasAuthenticated by androidx.compose.runtime.remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(authState, membership) {
+    androidx.compose.runtime.LaunchedEffect(authState, membership, deepLinkInviteToken) {
         if (authState is AuthState.Authenticated) wasAuthenticated = true
         if (authState is AuthState.Unauthenticated && wasAuthenticated) {
             wasAuthenticated = false
