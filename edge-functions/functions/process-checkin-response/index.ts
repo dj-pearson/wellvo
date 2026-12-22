@@ -660,8 +660,8 @@ async function sendUrgentAlert(
     sms: buildUrgentSMS(message),
   };
 
-  // No checkin_request_id on the log rows: retry_undelivered_notifications
-  // re-sends rows that carry one as a check-in prompt.
+  // No checkin_request_id on the log rows: escalation-tick reads rows that carry
+  // one as the missed-check-in alert, and would then not send it.
   const { reached, retryable } = await deliverAlert({
     recipients: selectAlertRecipients(
       family.data?.owner_id,

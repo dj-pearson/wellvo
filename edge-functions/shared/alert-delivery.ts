@@ -8,7 +8,7 @@ import type { APNsPayload } from "./apns.ts";
 import { sendFCMNotification } from "./fcm.ts";
 import type { FCMPayload } from "./fcm.ts";
 import { sendSMS } from "./sms.ts";
-import { logError, logInfo } from "./logger.ts";
+import { logError, logInfo, logWarn } from "./logger.ts";
 import { fanOutAlert } from "./alert-fanout.ts";
 import type { AlertRecipient, FanOutResult } from "./alert-fanout.ts";
 
@@ -26,9 +26,13 @@ export async function deliverAlert(options: {
   /** The receiver's sms_escalation_enabled. */
   smsEnabled: boolean;
   checkinRequestId?: string | null;
+  /** Rows an earlier attempt left, by user id: updated instead of adding another. */
+  existingRowIds?: Map<string, string>;
+  /** The caller decides whether reaching nobody is an error. */
+  callerReportsFailure?: boolean;
   path: string;
 }): Promise<FanOutResult> {
-  const { recipients, messageFor, smsEnabled, path } = options;
+  const { recipients, messageFor, smsEnabled, existingRowIds, path } = options;
   const result = await fanOutAlert(recipients, {
     async getPushTokens(userId) {
       const { data, error } = await supabaseAdmin
@@ -66,18 +70,27 @@ export async function deliverAlert(options: {
       return { success: sms.success, reason: sms.error };
     },
     async writeLog(row) {
-      const { error } = await supabaseAdmin.from("notification_log").insert(row);
+      const rowId = existingRowIds?.get(row.user_id);
+      const log = supabaseAdmin.from("notification_log");
+      const { error } = rowId
+        ? await log.update({
+          status: row.status,
+          error_message: row.error_message,
+          sent_at: new Date().toISOString(),
+        }).eq("id", rowId)
+        : await log.insert(row);
       if (error) {
         logError("Could not record alert outcome", error.message, { path, userId: row.user_id });
       }
     },
   }, { sms: smsEnabled, checkinRequestId: options.checkinRequestId });
 
-  if (result.reached === 0) {
-    logError("Alert reached nobody", result.rows.map((r) => r.error_message).join(" | "), {
-      path,
-      recipients: recipients.length,
-    });
+  // An empty list is no news to a caller that works out who is left to tell.
+  if (result.reached === 0 && (recipients.length > 0 || !options.callerReportsFailure)) {
+    const reasons = result.rows.map((r) => r.error_message).join(" | ");
+    const fields = { path, recipients: recipients.length };
+    if (options.callerReportsFailure) logWarn("Alert reached nobody", { ...fields, error: reasons });
+    else logError("Alert reached nobody", reasons, fields);
   }
   return result;
 }

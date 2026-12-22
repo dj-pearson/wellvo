@@ -3,6 +3,9 @@ import { sendPushNotification, buildCheckinPayload } from "../../shared/apns.ts"
 import { sendFCMNotification, buildFCMCheckinPayload } from "../../shared/fcm.ts";
 import { logError } from "../../shared/logger.ts";
 import type { AuthResult } from "../../shared/auth.ts";
+import { pushToDevices } from "../../shared/alert-fanout.ts";
+import type { ChannelFailure } from "../../shared/alert-fanout.ts";
+import { buildPromptLogRow } from "../../shared/escalation-outcome.ts";
 
 interface SendCheckinRequest {
   receiver_id: string;
@@ -10,6 +13,18 @@ interface SendCheckinRequest {
   type: "scheduled" | "on_demand";
   is_retry?: boolean;
   notification_log_id?: string;
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+/** `.single()` reports "no row" as PGRST116; anything else is a real failure. */
+function lookupFailed(error: { code?: string } | null): boolean {
+  return error != null && error.code !== "PGRST116";
 }
 
 export async function handleSendCheckinNotification(req: Request, _auth: AuthResult): Promise<Response> {
@@ -31,17 +46,90 @@ export async function handleSendCheckinNotification(req: Request, _auth: AuthRes
       path: "/send-checkin-notification",
       userId: receiver_id,
     });
-    return new Response(
-      JSON.stringify({ error: "Could not look up push tokens" }),
-      { status: 503, headers: { "Content-Type": "application/json" } }
-    );
+    return json({ error: "Could not look up push tokens" }, 503);
   }
 
+  // Which request this prompt is for. A retry names its log row, and must not
+  // go out for another request or for one that has been answered since.
+  // slot_key comes along so the device can attribute an OFFLINE answer to the
+  // right window (US-IOS138). Online answers don't need it (the server reads it
+  // off the request), so it is only ever a hint, never authoritative.
+  const retryLogId = is_retry ? notification_log_id : undefined;
+  let request: { id: string; slot_key: string | null } | null;
+  let requestError: { code?: string } | null;
+  if (retryLogId) {
+    const { data: logRow, error: logRowError } = await supabaseAdmin
+      .from("notification_log")
+      .select("checkin_request_id")
+      .eq("id", retryLogId)
+      .is("delivery_confirmed_at", null)
+      .maybeSingle();
+    request = null;
+    requestError = logRowError;
+    if (logRow?.checkin_request_id) {
+      ({ data: request, error: requestError } = await supabaseAdmin
+        .from("checkin_requests")
+        .select("id, slot_key")
+        .eq("id", logRow.checkin_request_id)
+        .eq("status", "pending")
+        .maybeSingle());
+    }
+    if (!request && !lookupFailed(requestError)) {
+      return json({ success: true, skipped: "nothing_to_retry" });
+    }
+  } else {
+    ({ data: request, error: requestError } = await supabaseAdmin
+      .from("checkin_requests")
+      .select("id, slot_key")
+      .eq("receiver_id", receiver_id)
+      .eq("family_id", family_id)
+      .eq("status", "pending")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle());
+  }
+  // Without the request the prompt's "I'm OK" button does nothing, and the
+  // outcome could not be recorded against it.
+  if (lookupFailed(requestError)) {
+    logError("Check-in request lookup failed", null, {
+      path: "/send-checkin-notification",
+      userId: receiver_id,
+    });
+    return json({ error: "Could not look up the check-in request" }, 503);
+  }
+
+  /**
+   * One row per prompt. False when a new row could not be written, which leaves
+   * nothing for retry_undelivered_notifications to find.
+   */
+  async function recordOutcome(failure: ChannelFailure | null): Promise<boolean> {
+    const row = buildPromptLogRow(receiver_id, request?.id ?? null, failure, Date.now());
+    if (retryLogId) {
+      // retry_count and next_retry_at are deliberately NOT touched here. The
+      // pg_cron retry job sets both before it triggers this function, so doing
+      // it again would burn two of the three retries per attempt (US-EDGE002).
+      // A row the device confirmed while this was sending stays confirmed.
+      await supabaseAdmin
+        .from("notification_log")
+        .update({ status: row.status, error_message: row.error_message })
+        .eq("id", retryLogId)
+        .is("delivery_confirmed_at", null);
+      return true;
+    }
+    const { error } = await supabaseAdmin.from("notification_log").insert(row);
+    if (error) {
+      logError("Could not record check-in prompt outcome", error.message, {
+        path: "/send-checkin-notification",
+        userId: receiver_id,
+      });
+    }
+    return !error;
+  }
+  const notRecorded = () => json({ error: "Prompt failed and could not be recorded" }, 503);
+
   if (!tokens?.length) {
-    return new Response(
-      JSON.stringify({ error: "No active push tokens for receiver" }),
-      { status: 404, headers: { "Content-Type": "application/json" } }
-    );
+    const recorded = await recordOutcome({ reason: "no active push tokens", retryable: false });
+    return recorded ? json({ error: "No active push tokens for receiver" }, 404) : notRecorded();
   }
 
   // Get the receiver's display name
@@ -73,106 +161,41 @@ export async function handleSendCheckinNotification(req: Request, _auth: AuthRes
     }
   }
 
-  // Find or create a pending check-in request
-  // slot_key comes along so the device can attribute an OFFLINE answer to the
-  // right window (US-IOS138). Online answers don't need it — the server reads it
-  // off the request — so it is only ever a hint, never authoritative.
-  const { data: existingRequest } = await supabaseAdmin
-    .from("checkin_requests")
-    .select("id, slot_key")
-    .eq("receiver_id", receiver_id)
-    .eq("family_id", family_id)
-    .eq("status", "pending")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .single();
-
-  const requestId = existingRequest?.id || crypto.randomUUID();
+  const requestId = request?.id || crypto.randomUUID();
   const displayName = user?.display_name || "Your family";
 
-  // Build payloads for each platform
   // Null when no pending request row exists (requestId is then a fresh UUID) or
-  // when the receiver is on a single-window schedule — both mean day-level.
-  const slotKey = (existingRequest?.slot_key as string | null | undefined) ?? null;
+  // when the receiver is on a single-window schedule. Both mean day-level.
+  const slotKey = request?.slot_key ?? null;
 
   const apnsPayload = buildCheckinPayload(displayName, requestId, type, undefined, receiverMode, slotKey);
   const fcmPayload = buildFCMCheckinPayload(displayName, requestId, receiver_id, type, undefined, receiverMode, slotKey);
 
   // Send to all active tokens, routing by platform
-  const results = await Promise.all(
-    tokens.map((t: { token: string; platform: string }) => {
-      if (t.platform === "android") {
-        return sendFCMNotification(t.token, fcmPayload);
-      } else {
+  const { sent, failed, failure } = await pushToDevices(
+    tokens,
+    (t) =>
+      t.platform === "android"
+        ? sendFCMNotification(t.token, fcmPayload)
         // Default to APNs (ios or unknown platform)
-        return sendPushNotification(t.token, apnsPayload, {
-          collapseId: `checkin-${family_id}`,
-        });
-      }
-    })
-  );
-
-  // Log notifications with retry tracking
-  for (const result of results) {
-    if (is_retry && notification_log_id) {
-      // retry_count is deliberately NOT touched here. The pg_cron retry job
-      // owns it — migration 00012 does `SET retry_count = rec.retry_count + 1`
-      // before it re-triggers this function — so incrementing it again would
-      // burn two of the three retries per attempt and cut the retry budget in
-      // half. The line that used to sit here,
-      // `retry_count: supabaseAdmin.rpc ? undefined : undefined`, was a no-op
-      // that always evaluated to undefined and was dropped by JSON.stringify,
-      // which is the only reason the double-count never happened (US-EDGE002).
-      await supabaseAdmin
-        .from("notification_log")
-        .update({
-          status: result.success ? "sent" : "failed",
-        })
-        .eq("id", notification_log_id);
-    } else {
-      await supabaseAdmin.from("notification_log").insert({
-        user_id: receiver_id,
-        checkin_request_id: requestId,
-        type: "checkin_reminder",
-        status: result.success ? "sent" : "failed",
-        next_retry_at: result.success
-          ? new Date(Date.now() + 2 * 60 * 1000).toISOString()
-          : null,
-        max_retries: 3,
-      });
-    }
-  }
-
-  // Deactivate tokens that returned errors indicating invalid/expired tokens
-  for (let i = 0; i < results.length; i++) {
-    const isInvalidToken =
-      results[i].statusCode === 410 || // APNs expired
-      results[i].reason === "NOT_FOUND" || // FCM unregistered
-      results[i].reason === "UNREGISTERED"; // FCM unregistered
-
-    if (isInvalidToken) {
+        : sendPushNotification(t.token, apnsPayload, { collapseId: `checkin-${family_id}` }),
+    async (t) => {
       await supabaseAdmin
         .from("push_tokens")
         .update({ is_active: false })
-        .eq("token", tokens[i].token);
+        .eq("token", t.token);
+      console.log(`Deactivated invalid ${t.platform} token for user ${receiver_id}`);
+    },
+  );
 
-      console.log(`Deactivated invalid ${tokens[i].platform} token for user ${receiver_id}`);
-    }
-  }
-
-  const successCount = results.filter((r) => r.success).length;
+  // A prompt that failed is retried from its log row. Without one, ask the
+  // outbox instead; never both.
+  if (!(await recordOutcome(failure)) && failure) return notRecorded();
 
   console.log(
     `Notification sent: receiver=${receiver_id}, type=${type}, ` +
-    `total=${results.length}, success=${successCount}, failed=${results.length - successCount}`
+    `total=${sent + failed}, success=${sent}, failed=${failed}`
   );
 
-  return new Response(
-    JSON.stringify({
-      success: successCount > 0,
-      sent: successCount,
-      failed: results.length - successCount,
-    }),
-    { headers: { "Content-Type": "application/json" } }
-  );
+  return json({ success: sent > 0, sent, failed });
 }
