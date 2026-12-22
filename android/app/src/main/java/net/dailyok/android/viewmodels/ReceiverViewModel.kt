@@ -12,6 +12,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import net.dailyok.android.data.models.CheckIn
 import net.dailyok.android.data.models.CheckInRequest
+import net.dailyok.android.data.models.CheckInResponseType
+import net.dailyok.android.data.models.UrgentFailure
+import net.dailyok.android.data.models.UrgentKind
+import net.dailyok.android.data.models.UrgentState
 import net.dailyok.android.data.models.DaySchedule
 import net.dailyok.android.data.models.FamilyMember
 import net.dailyok.android.data.models.Mood
@@ -25,6 +29,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 import net.dailyok.android.network.DailyOKError
 import net.dailyok.android.services.AnalyticsService
+import net.dailyok.android.services.BackgroundReporting
 import net.dailyok.android.services.CheckInService
 import net.dailyok.android.services.OfflineCheckInService
 import net.dailyok.android.util.CheckInSlots
@@ -53,15 +58,24 @@ data class ReceiverUiState(
     val showLocationSelector: Boolean = false,
     val showKidResponseButtons: Boolean = false,
     val streakDays: Int = 0,
-    val consistencyPercent: Int = 0
-)
+    val consistencyPercent: Int = 0,
+    val urgent: UrgentState = UrgentState.Idle
+) {
+    /**
+     * Today's latest response, when it asked for help or a call. The server keeps
+     * that row even when nobody could be reached, so it must not read as "all set".
+     */
+    val urgentResponse: CheckInResponseType?
+        get() = lastCheckIn?.responseType?.takeIf { it != CheckInResponseType.Ok && !checkInSavedOffline }
+}
 
 @HiltViewModel
 class ReceiverViewModel @Inject constructor(
     private val supabase: SupabaseClient,
     private val checkInService: CheckInService,
     private val offlineCheckInService: OfflineCheckInService,
-    private val analyticsService: AnalyticsService
+    private val analyticsService: AnalyticsService,
+    private val backgroundReporting: BackgroundReporting
 ) : ViewModel() {
 
     val isOffline: StateFlow<Boolean> = offlineCheckInService.isOffline
@@ -113,6 +127,10 @@ class ReceiverViewModel @Inject constructor(
                     .decodeSingleOrNull<ReceiverSettings>()
 
                 this@ReceiverViewModel.settings = settings
+                backgroundReporting.onReceiverSettings(
+                    familyId = member.familyId,
+                    locationTrackingEnabled = settings?.locationTrackingEnabled == true
+                )
 
                 // Anything still queued goes first, so the status below includes it.
                 try {
@@ -230,7 +248,10 @@ class ReceiverViewModel @Inject constructor(
                     lastCheckIn = updatedCheckIn,
                     pendingRequestId = null,
                     // Mood is written onto the row, so there has to be one.
-                    showMoodSelector = updatedCheckIn != null
+                    showMoodSelector = updatedCheckIn != null &&
+                        updatedCheckIn.responseType.let { it == null || it == CheckInResponseType.Ok },
+                    // They are OK now: stop showing an earlier request as unsent.
+                    urgent = _uiState.value.urgent.takeUnless { it is UrgentState.NotSent } ?: UrgentState.Idle
                 )
             } catch (e: DailyOKError) {
                 _uiState.value = _uiState.value.copy(
@@ -339,6 +360,10 @@ class ReceiverViewModel @Inject constructor(
 
     fun submitKidResponse() {
         val response = _uiState.value.selectedKidResponse ?: return
+        if (response == KID_SOS) {
+            sendUrgentRequest(UrgentKind.NeedHelp, kidResponseType = KID_SOS)
+            return
+        }
         val checkIn = _uiState.value.lastCheckIn ?: return
 
         viewModelScope.launch {
@@ -357,6 +382,72 @@ class ReceiverViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(showKidResponseButtons = false)
             }
         }
+    }
+
+    /** What to repeat on "Try again". */
+    private var urgentKidResponseType: String? = null
+
+    /**
+     * Ask the family for help or a call and report how it ended. Never queued: a
+     * request that arrives hours later is not help. Works whether or not today's
+     * check-in is done.
+     */
+    fun sendUrgentRequest(kind: UrgentKind, kidResponseType: String? = null) {
+        if (_uiState.value.urgent is UrgentState.Sending) return
+        val state = _uiState.value
+        urgentKidResponseType = kidResponseType
+        val familyId = state.familyId
+        val receiverId = state.receiverId
+        val wasOnline = offlineCheckInService.hasNetworkConnectivity()
+        if (familyId == null || receiverId == null) {
+            _uiState.value = state.copy(
+                urgent = UrgentState.NotSent(kind, if (wasOnline) UrgentFailure.Failed else UrgentFailure.Offline)
+            )
+            return
+        }
+        _uiState.value = state.copy(urgent = UrgentState.Sending(kind), showKidResponseButtons = false)
+
+        viewModelScope.launch {
+            try {
+                val result = checkInService.sendUrgentResponse(
+                    kind = kind,
+                    familyId = familyId,
+                    receiverId = receiverId,
+                    kidResponseType = kidResponseType,
+                    slotKey = currentSlotKey(),
+                    // Android can be wrong about being offline, so still try once.
+                    maxAttempts = if (wasOnline) 3 else 1
+                )
+                val current = _uiState.value.copy(urgent = UrgentState.from(kind, result.alerted))
+                _uiState.value = if (result.alerted == true && result.checkIn != null) {
+                    current.copy(
+                        lastCheckIn = result.checkIn,
+                        hasCheckedInToday = true,
+                        checkInSavedOffline = false,
+                        pendingRequestId = null,
+                        showMoodSelector = false,
+                        showLocationSelector = false
+                    )
+                } else current
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    urgent = UrgentState.NotSent(kind, UrgentFailure.from(e, wasOnline))
+                )
+            }
+        }
+    }
+
+    fun retryUrgentRequest() {
+        val failed = _uiState.value.urgent as? UrgentState.NotSent ?: return
+        sendUrgentRequest(failed.kind, urgentKidResponseType)
+    }
+
+    /** Put the result away. Ignored mid-send, so a request always reports how it ended. */
+    fun dismissUrgentResult() {
+        if (_uiState.value.urgent is UrgentState.Sending) return
+        _uiState.value = _uiState.value.copy(urgent = UrgentState.Idle, selectedKidResponse = null)
     }
 
     fun skipKidResponse() {
@@ -443,5 +534,9 @@ class ReceiverViewModel @Inject constructor(
             else -> hour
         }
         return "%d:%02d %s".format(displayHour, minute, amPm)
+    }
+
+    private companion object {
+        const val KID_SOS = "sos"
     }
 }

@@ -1,6 +1,9 @@
 package net.dailyok.android.services
 
 import net.dailyok.android.R
+import net.dailyok.android.data.models.UrgentFailure
+import net.dailyok.android.data.models.UrgentKind
+import net.dailyok.android.data.models.UrgentState
 import net.dailyok.android.DailyOKApplication
 import androidx.core.app.NotificationCompat
 import android.app.PendingIntent
@@ -17,10 +20,12 @@ import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import javax.inject.Inject
@@ -38,6 +43,7 @@ class CheckInNotificationReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "CheckInReceiver"
+        private const val URGENT_BUDGET_MS = 45_000L
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -84,11 +90,12 @@ class CheckInNotificationReceiver : BroadcastReceiver() {
         // is the response type. It used to go in `source` ("need_help") with
         // no response_type, so the server recorded every button as "ok".
         val source = "notification"
-        val responseType = when (intent.action) {
-            DailyOKFirebaseMessagingService.ACTION_CHECKIN_NEED_HELP -> "need_help"
-            DailyOKFirebaseMessagingService.ACTION_CHECKIN_CALL_ME -> "call_me"
-            else -> "ok"
+        val urgent = when (intent.action) {
+            DailyOKFirebaseMessagingService.ACTION_CHECKIN_NEED_HELP -> UrgentKind.NeedHelp
+            DailyOKFirebaseMessagingService.ACTION_CHECKIN_CALL_ME -> UrgentKind.CallMe
+            else -> null
         }
+        val responseType = urgent?.responseType ?: "ok"
 
         if (net.dailyok.android.BuildConfig.DEBUG) {
             Log.d(TAG, "Processing check-in response: type=$responseType")
@@ -96,6 +103,12 @@ class CheckInNotificationReceiver : BroadcastReceiver() {
 
         val batteryLevel = CheckInService.getBatteryLevel(context)
         val location = getLastKnownLocation(context)
+        val slotKey = intent.getStringExtra(DailyOKFirebaseMessagingService.EXTRA_SLOT_KEY)
+
+        if (urgent != null) {
+            showUrgentResult(context, sendUrgent(urgent, requestId, slotKey, batteryLevel, location))
+            return
+        }
 
         try {
             checkInService.respondToCheckIn(
@@ -106,18 +119,60 @@ class CheckInNotificationReceiver : BroadcastReceiver() {
                 longitude = location?.second,
                 locationAccuracy = location?.third,
                 batteryLevel = batteryLevel,
-                slotKey = intent.getStringExtra(DailyOKFirebaseMessagingService.EXTRA_SLOT_KEY)
+                slotKey = slotKey
             )
             Log.d(TAG, "Check-in response sent successfully")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to send check-in response", e)
             // The prompt was already dismissed. Say it didn't send, or the
             // receiver believes their family was told.
-            showSendFailed(context, urgent = responseType != "ok")
+            showResult(
+                context,
+                title = "Your check-in didn't send",
+                text = "Open Daily OK and tap I'm OK to try again."
+            )
         }
     }
 
-    private fun showSendFailed(context: Context, urgent: Boolean) {
+    private suspend fun sendUrgent(
+        kind: UrgentKind,
+        requestId: String,
+        slotKey: String?,
+        batteryLevel: Double?,
+        location: Triple<Double, Double, Double>?
+    ): UrgentState = try {
+        // Android stops a broadcast after about a minute. Finish first, so the
+        // receiver always hears how it ended.
+        withTimeoutOrNull(URGENT_BUDGET_MS) {
+            val result = checkInService.sendUrgentResponse(
+                kind = kind,
+                requestId = requestId,
+                source = "notification",
+                latitude = location?.first,
+                longitude = location?.second,
+                locationAccuracy = location?.third,
+                batteryLevel = batteryLevel,
+                slotKey = slotKey
+            )
+            UrgentState.from(kind, result.alerted)
+        } ?: UrgentState.NotSent(kind, UrgentFailure.Unconfirmed)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to send urgent response", e)
+        UrgentState.NotSent(kind, UrgentFailure.from(e, wasOnline = true))
+    }
+
+    /** The prompt is gone, so say whether anyone was told. */
+    private fun showUrgentResult(context: Context, state: UrgentState) {
+        showResult(
+            context,
+            title = context.getString(state.title ?: return),
+            text = context.getString(state.detail ?: return)
+        )
+    }
+
+    private fun showResult(context: Context, title: String, text: String) {
         val openApp = PendingIntent.getActivity(
             context, 0,
             Intent(context, net.dailyok.android.MainActivity::class.java).apply {
@@ -127,11 +182,9 @@ class CheckInNotificationReceiver : BroadcastReceiver() {
         )
         val notification = NotificationCompat.Builder(context, DailyOKApplication.CHANNEL_CHECKIN_REQUESTS)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(if (urgent) "Your message didn't send" else "Your check-in didn't send")
-            .setContentText(
-                if (urgent) "Call your family directly, or open Daily OK to try again."
-                else "Open Daily OK and tap I'm OK to try again."
-            )
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(openApp)

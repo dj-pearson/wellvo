@@ -11,9 +11,11 @@ import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import net.dailyok.android.network.ApiService
+import net.dailyok.android.network.DailyOKError
 import net.dailyok.android.network.ReportLocationRequest
 import net.dailyok.android.util.SecureStorage
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 
 @HiltWorker
 class LocationReportWorker @AssistedInject constructor(
@@ -26,13 +28,12 @@ class LocationReportWorker @AssistedInject constructor(
 
     companion object {
         private const val TAG = "LocationReportWorker"
-        private const val WORK_NAME = "dailyok_location_report"
-        const val KEY_FAMILY_ID = "family_id"
+        internal const val WORK_NAME = "dailyok_location_report"
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<LocationReportWorker>(
                 15, TimeUnit.MINUTES
-            ).build()
+            ).setConstraints(NEEDS_NETWORK).build()
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 WORK_NAME,
@@ -54,8 +55,7 @@ class LocationReportWorker @AssistedInject constructor(
             return Result.success()
         }
 
-        val familyId = inputData.getString(KEY_FAMILY_ID)
-            ?: secureStorage.load("family_id")
+        val familyId = secureStorage.load(SecureStorage.FAMILY_ID)
         if (familyId == null) {
             Log.w(TAG, "No family ID available, skipping location report")
             return Result.success()
@@ -77,9 +77,14 @@ class LocationReportWorker @AssistedInject constructor(
                 Log.w(TAG, "Could not get location")
             }
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to report location", e)
-            Result.retry()
+            // 400: the family turned location off. 403: this phone left it. Stop
+            // reading the location now rather than when the app is next opened.
+            if (e is DailyOKError.Rejected && e.status in setOf(400, 403)) cancel(applicationContext)
+            retryUnlessRefused(e)
         }
     }
 }

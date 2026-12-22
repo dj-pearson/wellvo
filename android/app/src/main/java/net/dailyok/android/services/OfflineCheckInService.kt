@@ -80,7 +80,8 @@ class OfflineCheckInService @Inject constructor(
         scope.launch { refreshPendingCount() }
     }
 
-    private fun hasNetworkConnectivity(): Boolean {
+    /** Asked at the moment of sending; [isOffline] follows callbacks and can lag. */
+    fun hasNetworkConnectivity(): Boolean {
         val network = connectivityManager.activeNetwork ?: return false
         val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)

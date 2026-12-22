@@ -1,12 +1,14 @@
 package net.dailyok.android.network
 
 import io.github.jan.supabase.auth.auth
+import io.ktor.client.plugins.HttpTimeoutCapability
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonPrimitive
 import net.dailyok.android.testing.FakeBackend
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -48,5 +50,27 @@ class ApiServiceTest {
         ApiService(backend.client).heartbeat(HeartbeatRequest(appVersion = "1"))
 
         assertEquals(FakeBackend.USER_TOKEN, backend.callsTo("heartbeat").single().token)
+    }
+
+    @Test
+    fun `an urgent request waits longer than the library's ten seconds`() = runTest {
+        val backend = FakeBackend()
+        ApiService(backend.client).processCheckinResponse(CheckInResponseRequest(requestId = "req"), timeoutMs = 30_000)
+
+        val timeout = backend.callsTo("process-checkin-response").single().request.getCapabilityOrNull(HttpTimeoutCapability)
+        assertEquals(30_000L, timeout?.requestTimeoutMillis)
+        assertEquals(30_000L, timeout?.socketTimeoutMillis)
+    }
+
+    @Test
+    fun `an unresolved host is offline, a dropped connection is not`() = runTest {
+        suspend fun failing(message: String) = runCatching {
+            ApiService(FakeBackend { throw java.io.IOException(message) }.client).confirmDelivery(ConfirmDeliveryRequest("r"))
+        }.exceptionOrNull()
+
+        val unresolved = failing("Unable to resolve host \"functions.test\": No address associated with hostname")
+        assertTrue("got $unresolved", unresolved is DailyOKError.Offline)
+        val dropped = failing("Connection reset")
+        assertTrue("got $dropped", dropped is DailyOKError.Network)
     }
 }

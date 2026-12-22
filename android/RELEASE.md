@@ -40,7 +40,15 @@ KEY_ALIAS=dailyok-release
 KEY_PASSWORD=<key_password>
 ```
 
-The `signingConfigs.release` block in `app/build.gradle.kts` reads Gradle properties first, then environment variables. If any of the four is missing, the build silently falls back to the debug signing key, which Play rejects. `SUPABASE_URL` and `SUPABASE_ANON_KEY` are read the same way and fall back to placeholders. Before uploading an APK, check that its certificate is not `CN=Android Debug`:
+The `signingConfigs.release` block in `app/build.gradle.kts` reads Gradle properties first, then environment variables. `SUPABASE_URL` and `SUPABASE_ANON_KEY` are read the same way.
+
+If any of the six is missing, blank or still a placeholder, `assembleRelease` and `bundleRelease` fail and list the missing names. To try the minified build without them, say so:
+
+```bash
+./gradlew assembleRelease -PtestRelease=true
+```
+
+With a value missing, that build is signed with the debug key and may point at a placeholder backend. Play rejects it. Before uploading an APK, check that its certificate is not `CN=Android Debug`:
 
 ```bash
 apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk

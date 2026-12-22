@@ -141,6 +141,24 @@
     <string name="receiver_checked_in_today">Checked in today</string>
     <string name="receiver_saved_offline">Saved on this phone. It will be sent as soon as you\'re back online.</string>
     <string name="receiver_retry">Retry</string>
+    <string name="receiver_asked_for_help">You asked for help</string>
+    <string name="receiver_asked_for_call">You asked for a call</string>
+    <string name="receiver_asked_footnote">If nobody has been in touch, call them.</string>
+
+    <!-- Urgent request result. Same wording as UrgentRequest.swift. -->
+    <string name="urgent_sending">Telling your family...</string>
+    <string name="urgent_sent">Sent to your family</string>
+    <string name="urgent_not_confirmed">Not confirmed</string>
+    <string name="urgent_not_sent">Not sent</string>
+    <string name="urgent_sent_need_help">They know you need help. If nobody gets in touch soon, call them.</string>
+    <string name="urgent_sent_call_me">They know you want a call. If nobody calls soon, call them.</string>
+    <string name="urgent_offline">You\'re offline. Your request has not reached anyone yet, and it won\'t send by itself. Call someone, or try again when you have a signal.</string>
+    <string name="urgent_nobody_reached">We couldn\'t reach anyone in your family. Please call someone now.</string>
+    <string name="urgent_unconfirmed">We can\'t tell if your family got your request. Please call someone, or try again.</string>
+    <string name="urgent_failed">Your request didn\'t go through. Please call someone, or try again.</string>
+    <string name="urgent_not_emergency_service">Daily OK is not an emergency service. In an emergency, call 911.</string>
+    <string name="urgent_try_again">Try again</string>
+    <string name="urgent_call_911">Call 911</string>
 
     <!-- Mood Selector -->
     <string name="mood_how_feeling">How are you feeling?</string>

@@ -19,6 +19,7 @@ import net.dailyok.android.network.AutoJoinResult
 import net.dailyok.android.network.DailyOKError
 import net.dailyok.android.services.AnalyticsService
 import net.dailyok.android.services.AuthService
+import net.dailyok.android.services.BackgroundReporting
 import net.dailyok.android.services.BiometricService
 import net.dailyok.android.ui.navigation.AuthState
 import net.dailyok.android.util.SecureStorage
@@ -68,7 +69,8 @@ class AuthViewModel @Inject constructor(
     private val analyticsService: AnalyticsService,
     val biometricService: BiometricService,
     private val secureStorage: SecureStorage,
-    private val pushNotificationService: PushNotificationService
+    private val pushNotificationService: PushNotificationService,
+    private val backgroundReporting: BackgroundReporting
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AuthUiState())
@@ -115,6 +117,9 @@ class AuthViewModel @Inject constructor(
                         if (isRefreshFailure && _authState.value is AuthState.Authenticated) {
                             _uiState.value = _uiState.value.copy(showReauthPrompt = true)
                         }
+                        // Signed out, here or by the server. RefreshFailure below
+                        // is only a lost connection, and reports must survive that.
+                        backgroundReporting.stop()
                         resetSessionState()
                         _authState.value = AuthState.Unauthenticated
                     }
@@ -196,7 +201,10 @@ class AuthViewModel @Inject constructor(
         val userId = authService.currentUserId() ?: return
         val current = _membership.value
         if (current !is Membership.Member) {
-            cachedRole(userId)?.let { _membership.value = Membership.Member(it) }
+            cachedRole(userId)?.let {
+                _membership.value = Membership.Member(it)
+                backgroundReporting.onRoleKnown(it)
+            }
         }
 
         val role = try {
@@ -214,6 +222,7 @@ class AuthViewModel @Inject constructor(
         }
 
         cacheRole(userId, null)
+        backgroundReporting.onRoleKnown(null)
         checkAutoJoin()
         _membership.value = Membership.None
         resolvedForUserId = userId
@@ -266,6 +275,7 @@ class AuthViewModel @Inject constructor(
     private fun setMember(userId: String, role: net.dailyok.android.data.models.UserRole) {
         _membership.value = Membership.Member(role)
         cacheRole(userId, role)
+        backgroundReporting.onRoleKnown(role)
     }
 
     private fun cachedRole(userId: String): net.dailyok.android.data.models.UserRole? =

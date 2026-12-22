@@ -42,6 +42,9 @@ sealed class BillingError(message: String) : Exception(message) {
     class UserCancelled : BillingError("Purchase cancelled")
     class AlreadyOwned : BillingError("You already own this subscription")
     class NetworkError : BillingError("Network error during purchase")
+    class NothingPurchased : BillingError(
+        "Google Play didn't report a purchase. If you were charged, tap Restore Purchases."
+    )
     class Unknown(msg: String) : BillingError(msg)
 }
 
@@ -171,6 +174,11 @@ class SubscriptionService @Inject constructor(
                     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                         processPurchase(purchase)
                     }
+                } else {
+                    // OK with nothing bought. Without an answer here purchase()
+                    // never returned and the paywall spun until the app was killed.
+                    pendingPurchaseCallback?.invoke(Result.failure(BillingError.NothingPurchased()))
+                    pendingPurchaseCallback = null
                 }
             }
             BillingClient.BillingResponseCode.USER_CANCELED -> {

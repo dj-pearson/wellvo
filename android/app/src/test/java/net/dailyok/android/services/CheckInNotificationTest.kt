@@ -70,4 +70,43 @@ class CheckInNotificationTest {
     fun `a push without a window sends none`() {
         assertFalse("slot_key" in tap(buttons().first()))
     }
+
+    /** Title of what the receiver sees after tapping [button]. */
+    private fun resultOf(button: Intent): String? {
+        notifications.cancelAll()
+        tap(button)
+        return shadowOf(notifications).allNotifications.singleOrNull()?.extras?.getString("android.title")
+    }
+
+    @Test
+    fun `asking for help from the notification says how it ended`() {
+        val (ok, help, call) = buttons()
+
+        respond = { json("""{"success":true,"alerted":true}""") }
+        assertEquals("Sent to your family", resultOf(help))
+        assertEquals("Sent to your family", resultOf(call))
+
+        respond = { json("""{"success":true,"alerted":false}""") }
+        assertEquals("Not sent", resultOf(help))
+
+        respond = { json("""{"success":true}""") }
+        assertEquals("Not confirmed", resultOf(help))
+
+        respond = { json("""{"error":"Your family could not be alerted","alerted":false}""", 503) }
+        assertEquals("Not sent", resultOf(call))
+
+        respond = { throw java.io.IOException("Connection reset") }
+        assertEquals("Not confirmed", resultOf(call))
+
+        respond = { json("""{"success":true}""") }
+        assertEquals("I'm OK stays quiet", null, resultOf(ok))
+    }
+
+    @Test
+    fun `an I'm OK that failed still says so`() {
+        val ok = buttons().first()
+        respond = { json("""{"error":"no"}""", 403) }
+
+        assertEquals("Your check-in didn't send", resultOf(ok))
+    }
 }

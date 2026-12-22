@@ -3,8 +3,10 @@ package net.dailyok.android.viewmodels
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.request.HttpResponseData
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,7 +17,12 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import net.dailyok.android.data.models.CheckInResponseType
+import net.dailyok.android.data.models.UrgentFailure
+import net.dailyok.android.data.models.UrgentKind
+import net.dailyok.android.data.models.UrgentState
 import net.dailyok.android.network.ApiService
+import net.dailyok.android.services.BackgroundReporting
 import net.dailyok.android.services.CheckInService
 import net.dailyok.android.services.OfflineCheckInService
 import net.dailyok.android.testing.FakeBackend
@@ -57,10 +64,12 @@ class ReceiverCheckInTest {
             else -> json("[]")
         }
     }
+    private val background = mockk<BackgroundReporting>(relaxed = true)
     private val pending = MutableStateFlow(0)
     private val checkInService = CheckInService(backend.client, ApiService(backend.client))
     private val offline = mockk<OfflineCheckInService>(relaxed = true) {
         every { isOffline } returns MutableStateFlow(false)
+        every { hasNetworkConnectivity() } returns true
         every { pendingOfflineCount } returns pending
         coEvery { hasQueuedToday(any(), any()) } returns false
         coEvery { performCheckIn(any(), any(), any(), any(), any(), any()) } coAnswers {
@@ -82,7 +91,7 @@ class ReceiverCheckInTest {
          "geofence_radius_meters":500,"location_alert_enabled":false,"receiver_mode":"standard",
          "schedule_paused":false,$schedule}"""
 
-    private fun viewModel() = ReceiverViewModel(backend.client, checkInService, offline, mockk(relaxed = true))
+    private fun viewModel() = ReceiverViewModel(backend.client, checkInService, offline, mockk(relaxed = true), background)
         .also { it.await { state -> !state.isLoading } }
 
     private fun ReceiverViewModel.await(until: (ReceiverUiState) -> Boolean): ReceiverUiState = runBlocking {
@@ -145,6 +154,103 @@ class ReceiverCheckInTest {
         val state = viewModel.await { it.errorMessage != null }
         assertFalse(state.hasCheckedInToday)
         assertEquals("Not a receiver in this family", state.errorMessage)
+    }
+
+    // -- Urgent requests --
+
+    private val checkedIn = """[{"id":"c1","receiver_id":"r1","family_id":"f1","source":"app","response_type":"ok",
+        "checked_in_at":"${Instant.now()}"}]"""
+    private val helpRow = """{"id":"c2","receiver_id":"r1","family_id":"f1","source":"app","response_type":"need_help",
+        "kid_response_type":"sos","checked_in_at":"${Instant.now()}"}"""
+
+    private fun ReceiverViewModel.sos(): UrgentState {
+        selectKidResponse("sos")
+        submitKidResponse()
+        return await { it.urgent !is UrgentState.Idle && it.urgent !is UrgentState.Sending }.urgent
+    }
+
+    @Test
+    fun `an SOS after today's check-in goes to the server that alerts the family`() {
+        checkins = checkedIn
+        onRespond = { json("""{"success":true,"alerted":true,"checkin":$helpRow}""") }
+        val viewModel = viewModel()
+        assertTrue(viewModel.uiState.value.hasCheckedInToday)
+
+        assertEquals(UrgentState.Sent(UrgentKind.NeedHelp), viewModel.sos())
+
+        val body = sent().single()
+        assertEquals("need_help", body["response_type"]?.jsonPrimitive?.content)
+        assertEquals("sos", body["kid_response_type"]?.jsonPrimitive?.content)
+        assertEquals("f1", body["family_id"]?.jsonPrimitive?.content)
+        assertTrue("no quiet write to the row", backend.callsTo("checkins").none { it.method != "GET" })
+        assertEquals(CheckInResponseType.NeedHelp, viewModel.uiState.value.urgentResponse)
+    }
+
+    @Test
+    fun `only a confirmed alert is shown as sent`() {
+        checkins = checkedIn
+        fun outcome(answer: suspend MockRequestHandleScope.() -> HttpResponseData): UrgentState {
+            onRespond = { answer() }
+            return viewModel().sos()
+        }
+        fun notSent(failure: UrgentFailure) = UrgentState.NotSent(UrgentKind.NeedHelp, failure)
+
+        assertEquals(notSent(UrgentFailure.NobodyReached), outcome { json("""{"alerted":false,"checkin":$helpRow}""") })
+        assertEquals(notSent(UrgentFailure.Unconfirmed), outcome { json("""{"success":true}""") })
+        assertEquals(notSent(UrgentFailure.Failed), outcome { json("""{"alerted":false}""", 503) })
+        assertEquals(notSent(UrgentFailure.Failed), outcome { json("""{"error":"no"}""", 403) })
+        assertEquals(notSent(UrgentFailure.Unconfirmed), outcome { throw java.io.IOException("Connection reset") })
+        // Delivered, even if this build can't read the row that came back.
+        assertEquals(UrgentState.Sent(UrgentKind.NeedHelp), outcome { json("""{"alerted":true,"checkin":{"id":5}}""") })
+    }
+
+    @Test
+    fun `offline, an SOS is reported as not sent and is not queued`() {
+        checkins = checkedIn
+        every { offline.hasNetworkConnectivity() } returns false
+        onRespond = { throw java.io.IOException("Network is unreachable") }
+        val viewModel = viewModel()
+
+        assertEquals(UrgentState.NotSent(UrgentKind.NeedHelp, UrgentFailure.Offline), viewModel.sos())
+
+        assertEquals("one try", 1, sent().size)
+        coVerify(exactly = 0) { offline.performCheckIn(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a 503 is retried, and Try again repeats the same request`() {
+        checkins = checkedIn
+        onRespond = { json("""{"alerted":false}""", 503) }
+        val viewModel = viewModel()
+        viewModel.sos()
+        assertEquals(3, sent().size)
+
+        onRespond = { json("""{"alerted":true}""") }
+        viewModel.retryUrgentRequest()
+        viewModel.await { it.urgent is UrgentState.Sent }
+
+        assertEquals("sos", sent().last()["kid_response_type"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `an ordinary kid reply does not alert anyone`() {
+        checkins = checkedIn
+        val viewModel = viewModel()
+
+        viewModel.selectKidResponse("can_stay_longer")
+        viewModel.submitKidResponse()
+        viewModel.await { it.lastCheckIn?.kidResponseType == "can_stay_longer" }
+
+        assertTrue(sent().isEmpty())
+        assertEquals(UrgentState.Idle, viewModel.uiState.value.urgent)
+    }
+
+    @Test
+    fun `loading the receiver's settings decides on location reports`() {
+        settings = settings.replace(""""location_tracking_enabled":false""", """"location_tracking_enabled":true""")
+        viewModel()
+
+        verify { background.onReceiverSettings("f1", true) }
     }
 
     private companion object {

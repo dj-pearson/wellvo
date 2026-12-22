@@ -78,6 +78,7 @@ class SecureStorage @Inject constructor(
         const val REFRESH_TOKEN = "refresh_token"
         const val GOOGLE_USER_ID = "google_user_id"
         const val USER_ID = "user_id"
+        const val FAMILY_ID = "family_id"
         const val PUSH_TOKEN = "push_token"
         const val AUTH_FAILED_ATTEMPTS = "auth_failed_attempts"
         const val AUTH_LOCKOUT_UNTIL = "auth_lockout_until"
