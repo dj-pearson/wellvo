@@ -12,7 +12,7 @@ export default function Privacy() {
       <div className="container">
         <div className="legal-content">
           <h1>Privacy Policy</h1>
-          <p className="legal-updated">Last updated: July 23, 2026</p>
+          <p className="legal-updated">Last updated: December 22, 2026</p>
 
           <section>
             <h2>Introduction</h2>
@@ -131,7 +131,14 @@ export default function Privacy() {
             <ul>
               <li>To provide, operate, and maintain the Service</li>
               <li>To send daily check-in notifications and on-demand check-in requests</li>
-              <li>To deliver escalation alerts (push, SMS, or in-app) when a check-in is missed</li>
+              <li>
+                To deliver alerts (push, SMS, email, or in-app) when a check-in is missed or a
+                Receiver asks for help. Alert emails are sent only to members who turn them on
+              </li>
+              <li>
+                To send setup reminders (push or email), such as one about an invite nobody has
+                used. Each email has a link to stop them
+              </li>
               <li>To display history, streaks, and trends to authorized members of your family group</li>
               <li>To process and manage your subscription</li>
               <li>To authenticate users and protect against fraud, abuse, and security threats</li>
@@ -249,6 +256,13 @@ export default function Privacy() {
               <li><strong>Apple Push Notification service (APNs)</strong> — delivery of iOS push notifications.</li>
               <li><strong>Google Firebase Cloud Messaging (FCM)</strong> — delivery of Android push notifications.</li>
               <li><strong>Twilio (SMS)</strong> — escalation text messages where SMS fallback is enabled.</li>
+              <li>
+                <strong>Resend (email)</strong> &mdash; delivery of any alert or setup reminder
+                we send you by email. For each one it receives your confirmed email address and
+                the message itself. An alert names the person it is about and says what happened;
+                a setup reminder names the person you invited and can include their invite link
+                and setup code. The links to respond to an alert or stop the emails are in it too.
+              </li>
               <li><strong>Apple App Store and Google Play</strong> — payment processing for subscriptions.</li>
             </ul>
           </section>
@@ -272,6 +286,7 @@ export default function Privacy() {
               <li><strong>Account information:</strong> for the life of your account, plus up to 30 days after deletion to complete removal from backups.</li>
               <li><strong>Check-in history:</strong> 90 days for Caregiver plan, 1 year for Family plan, unlimited for Family+ plan, or until deletion is requested — whichever comes first.</li>
               <li><strong>Optional location data:</strong> attached to the corresponding check-in record and deleted on the same schedule; never retained as a separate location history.</li>
+              <li><strong>Records of alert and setup emails we sent you:</strong> 90 days. They hold the kind of email, when it was sent, and whether our email provider accepted it, not your address or the message.</li>
               <li><strong>Server logs:</strong> up to 30 days.</li>
               <li><strong>Support communications:</strong> up to 24 months.</li>
               <li><strong>Tax and billing records:</strong> retained for 7 years to comply with U.S. Internal Revenue Service requirements.</li>

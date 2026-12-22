@@ -222,6 +222,8 @@ fun ViewerSettingsScreen(
                     }
                 }
 
+                net.dailyok.android.ui.components.AlertEmailCard()
+
                 // About Section
                 net.dailyok.android.ui.components.GlassCard(
                     modifier = Modifier.fillMaxWidth(),

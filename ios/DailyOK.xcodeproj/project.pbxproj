@@ -32,6 +32,7 @@
 		B1C00004 /* FamilyService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C00004; };
 		B1C00005 /* OfflineCheckInService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C00005; };
 		B1C00006 /* PushNotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C00006; };
+		B1C00250 /* AlertEmailService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C00250; };
 		B1C00007 /* SubscriptionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C00007; };
 		B1C00026 /* ForceUpdateState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C00026; };
 		B1C00008 /* SupabaseService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C00008; };
@@ -74,6 +75,7 @@
 		B1F0000D /* ReceiverSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F0000D; };
 		B1F0000E /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F0000E; };
 		B1F00200 /* CaregiverDigestView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00200; };
+		B1F00250 /* AlertEmailSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00250; };
 		/* Views/Viewer */
 		B1F0000F /* ViewerTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F0000F; };
 		/* Resources */
@@ -220,6 +222,7 @@
 		B1B00170 /* FamilyMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00170; };
 		B1B00171 /* FamilyViewers.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00171; };
 		B1E00170 /* FamilyViewersViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E00170; };
+		B1E00250 /* AlertEmailViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E00250; };
 		B1E00171 /* SoloSetupViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E00171; };
 		B1E00172 /* SoloHomeViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E00172; };
 		B1F00170 /* FamilyViewersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00170; };
@@ -229,6 +232,7 @@
 		B3U00170 /* AppHomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00170; };
 		B3U00171 /* SoloFamilyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00171; };
 		B3U00172 /* FamilyViewersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00172; };
+		B3U00250 /* AlertEmailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00250; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -257,6 +261,7 @@
 		F1C00004 /* FamilyService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyService.swift; sourceTree = "<group>"; };
 		F1C00005 /* OfflineCheckInService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineCheckInService.swift; sourceTree = "<group>"; };
 		F1C00006 /* PushNotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushNotificationService.swift; sourceTree = "<group>"; };
+		F1C00250 /* AlertEmailService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertEmailService.swift; sourceTree = "<group>"; };
 		F1C00007 /* SubscriptionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionService.swift; sourceTree = "<group>"; };
 		F1C00026 /* ForceUpdateState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForceUpdateState.swift; sourceTree = "<group>"; };
 		F1C00008 /* SupabaseService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupabaseService.swift; sourceTree = "<group>"; };
@@ -302,6 +307,7 @@
 		F1F0000D /* ReceiverSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiverSettingsView.swift; sourceTree = "<group>"; };
 		F1F0000E /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		F1F00200 /* CaregiverDigestView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaregiverDigestView.swift; sourceTree = "<group>"; };
+		F1F00250 /* AlertEmailSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertEmailSection.swift; sourceTree = "<group>"; };
 		F1F0000F /* ViewerTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewerTabView.swift; sourceTree = "<group>"; };
 		F1F00012 /* SkeletonView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkeletonView.swift; sourceTree = "<group>"; };
 		F1F00013 /* PasswordStrength.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordStrength.swift; sourceTree = "<group>"; };
@@ -422,6 +428,7 @@
 		F1B00170 /* FamilyMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyMode.swift; sourceTree = "<group>"; };
 		F1B00171 /* FamilyViewers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyViewers.swift; sourceTree = "<group>"; };
 		F1E00170 /* FamilyViewersViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyViewersViewModel.swift; sourceTree = "<group>"; };
+		F1E00250 /* AlertEmailViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertEmailViewModel.swift; sourceTree = "<group>"; };
 		F1E00171 /* SoloSetupViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoloSetupViewModel.swift; sourceTree = "<group>"; };
 		F1E00172 /* SoloHomeViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoloHomeViewModel.swift; sourceTree = "<group>"; };
 		F1F00170 /* FamilyViewersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyViewersView.swift; sourceTree = "<group>"; };
@@ -431,6 +438,7 @@
 		F3U00170 /* AppHomeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppHomeTests.swift; sourceTree = "<group>"; };
 		F3U00171 /* SoloFamilyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoloFamilyTests.swift; sourceTree = "<group>"; };
 		F3U00172 /* FamilyViewersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyViewersTests.swift; sourceTree = "<group>"; };
+		F3U00250 /* AlertEmailTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertEmailTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXContainerItemProxy section */
@@ -783,6 +791,7 @@
 				F1C00021 /* ReviewPromptService.swift */,
 				F1C00005 /* OfflineCheckInService.swift */,
 				F1C00006 /* PushNotificationService.swift */,
+				F1C00250 /* AlertEmailService.swift */,
 				F1C00023 /* PhoneWatchSync.swift */,
 				F1C00022 /* SharedCheckInPublisher.swift */,
 				F1C00024 /* SharedOwnerPublisher.swift */,
@@ -823,6 +832,7 @@
 				F1E00172 /* SoloHomeViewModel.swift */,
 				F1E00171 /* SoloSetupViewModel.swift */,
 				F1E00170 /* FamilyViewersViewModel.swift */,
+				F1E00250 /* AlertEmailViewModel.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -920,6 +930,7 @@
 				F1F00173 /* SoloScheduleView.swift */,
 				F1F0000E /* SettingsView.swift */,
 				F1F00200 /* CaregiverDigestView.swift */,
+				F1F00250 /* AlertEmailSection.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -957,6 +968,7 @@
 				F3U00015 /* OnboardingViewModelFamilyTests.swift */,
 				F3U00016 /* UrgentRequestTests.swift */,
 				F3U00172 /* FamilyViewersTests.swift */,
+				F3U00250 /* AlertEmailTests.swift */,
 				F3U00171 /* SoloFamilyTests.swift */,
 				F3U00170 /* AppHomeTests.swift */,
 				F3U00023 /* CheckInPromptTests.swift */,
@@ -1191,6 +1203,7 @@
 				B1C00004 /* FamilyService.swift in Sources */,
 				B1C00005 /* OfflineCheckInService.swift in Sources */,
 				B1C00006 /* PushNotificationService.swift in Sources */,
+				B1C00250 /* AlertEmailService.swift in Sources */,
 				B1C00007 /* SubscriptionService.swift in Sources */,
 				B1C00026 /* ForceUpdateState.swift in Sources */,
 				B1C00008 /* SupabaseService.swift in Sources */,
@@ -1205,6 +1218,7 @@
 				B1E00172 /* SoloHomeViewModel.swift in Sources */,
 				B1E00171 /* SoloSetupViewModel.swift in Sources */,
 				B1E00170 /* FamilyViewersViewModel.swift in Sources */,
+				B1E00250 /* AlertEmailViewModel.swift in Sources */,
 				B1F00001 /* AuthView.swift in Sources */,
 				B1F00002 /* OnboardingView.swift in Sources */,
 				B1F00003 /* ReceiverOnboardingView.swift in Sources */,
@@ -1232,6 +1246,7 @@
 				B1F00173 /* SoloScheduleView.swift in Sources */,
 				B1F0000E /* SettingsView.swift in Sources */,
 				B1F00200 /* CaregiverDigestView.swift in Sources */,
+				B1F00250 /* AlertEmailSection.swift in Sources */,
 				B1F0000F /* ViewerTabView.swift in Sources */,
 				B1C00009 /* LocationService.swift in Sources */,
 				B1C0000A /* HeartbeatService.swift in Sources */,
@@ -1313,6 +1328,7 @@
 				B3U00015 /* OnboardingViewModelFamilyTests.swift in Sources */,
 				B3U00016 /* UrgentRequestTests.swift in Sources */,
 				B3U00172 /* FamilyViewersTests.swift in Sources */,
+				B3U00250 /* AlertEmailTests.swift in Sources */,
 				B3U00171 /* SoloFamilyTests.swift in Sources */,
 				B3U00170 /* AppHomeTests.swift in Sources */,
 				B3U00023 /* CheckInPromptTests.swift in Sources */,

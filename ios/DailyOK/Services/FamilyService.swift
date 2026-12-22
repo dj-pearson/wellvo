@@ -364,24 +364,24 @@ actor FamilyService {
         )
     }
 
-    /// Invites this family has sent that nobody has used yet and that haven't
-    /// expired — "waiting to join". Read straight from invite_tokens (owners
-    /// have RLS read on their own family's invites). A re-send expires the
-    /// earlier invite server-side, so each person appears once.
+    /// Invites to check in that nobody has used yet and that haven't expired:
+    /// "waiting to join". Those to get alerts come with `viewers(familyId:)`.
+    /// Read straight from invite_tokens (owners have RLS read on their own
+    /// family's invites). A re-send expires the earlier invite server-side, so
+    /// each person appears once.
     func pendingInvites(familyId: UUID) async throws -> [PendingInvite] {
         // Filtered here rather than with IS NULL / > filters so this only uses
         // query builders already exercised elsewhere in the app. Expired rows
         // are purged nightly (00005), so the recent window is small.
         let recent: [PendingInvite] = try await supabase
             .from("invite_tokens")
-            .select("id, name, phone, checkin_time, pairing_code, created_at, expires_at, used_by")
+            .select("id, name, phone, role, checkin_time, pairing_code, created_at, expires_at, used_by")
             .eq("family_id", value: familyId.uuidString)
             .order("created_at", ascending: false)
             .limit(50)
             .execute()
             .value
-        let now = Date()
-        return recent.filter { $0.usedBy == nil && $0.expiresAt > now }
+        return PendingInvite.waitingToCheckIn(recent, now: Date())
     }
 
     /// Cancel an invite: its link and setup code stop working at once. Expires
@@ -492,6 +492,7 @@ struct PendingInvite: Decodable, Identifiable, Equatable {
     let id: UUID
     let name: String?
     let phone: String?
+    let role: String?
     /// Postgres TIME, e.g. "08:30:00".
     let checkinTime: String?
     let pairingCode: String?
@@ -500,12 +501,16 @@ struct PendingInvite: Decodable, Identifiable, Equatable {
     let usedBy: UUID?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, phone
+        case id, name, phone, role
         case checkinTime = "checkin_time"
         case pairingCode = "pairing_code"
         case createdAt = "created_at"
         case expiresAt = "expires_at"
         case usedBy = "used_by"
+    }
+
+    static func waitingToCheckIn(_ invites: [PendingInvite], now: Date) -> [PendingInvite] {
+        invites.filter { $0.usedBy == nil && $0.expiresAt > now && $0.role != UserRole.viewer.rawValue }
     }
 }
 
