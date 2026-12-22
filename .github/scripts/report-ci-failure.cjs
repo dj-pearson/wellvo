@@ -15,7 +15,7 @@ async function openIssues({ github, context, name }) {
     (issue.title === prefix || issue.title.startsWith(`${prefix} `)));
 }
 
-module.exports = async function reportCiFailure({ github, context, core, name, note, closesItself }) {
+module.exports = async function reportCiFailure({ github, context, core, name, note, closesItself, quietMs = 0 }) {
   const { owner, repo } = context.repo;
   const prefix = `CI Failure: ${name}`;
   const body = [
@@ -28,6 +28,11 @@ module.exports = async function reportCiFailure({ github, context, core, name, n
 
   const [existing] = await openIssues({ github, context, name });
   if (existing) {
+    // For a check that runs every few minutes. updated_at moves with each comment.
+    if (Date.now() - Date.parse(existing.updated_at) < quietMs) {
+      core.notice(`Issue #${existing.number} is open and was updated recently, no comment added`);
+      return existing.number;
+    }
     await github.rest.issues.createComment({
       owner, repo, issue_number: existing.number, body: `Failed again.\n\n${body}`,
     });

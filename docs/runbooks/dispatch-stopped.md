@@ -5,8 +5,8 @@ is fixed, receivers may get no prompt and families no alert for a missed
 check-in. Treat it as an outage of the product.
 
 The issue is opened by `.github/workflows/dispatch-probe.yml`, which reads
-`https://functions.dailyok.net/health/dispatch` every 10 minutes. It adds a
-comment for each failed reading and closes the issue on the first `ok`.
+`https://functions.dailyok.net/health/dispatch` every 10 minutes. While it
+fails, it comments once the issue has been quiet for 6 hours, and it closes the issue on the first `ok`.
 
 ## Check first
 

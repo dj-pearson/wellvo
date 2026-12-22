@@ -4,6 +4,8 @@ const report = require('./report-ci-failure.cjs');
 
 const NAME = 'Dispatch Health';
 const RUNBOOK = 'docs/runbooks/dispatch-stopped.md';
+// The probe runs every 10 minutes; an outage would mail that often too.
+const COMMENT_EVERY_MS = 6 * 60 * 60 * 1000;
 const STATUSES = ['ok', 'stale', 'degraded', 'unknown'];
 
 const number = (value, unit = '') => typeof value === 'number' ? `${value}${unit}` : 'not measured';
@@ -45,7 +47,7 @@ module.exports = async function probe({
   const args = { github, context, core, name: NAME };
   if (reading.verdict === 'failing') {
     await report({
-      ...args, closesItself: true,
+      ...args, closesItself: true, quietMs: COMMENT_EVERY_MS,
       note: `${reading.detail}\n\nCheck-in prompts or escalations may not be going out. What to check first: \`${RUNBOOK}\``,
     });
   } else if (reading.verdict === 'ok') {
