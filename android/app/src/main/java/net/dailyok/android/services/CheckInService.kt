@@ -14,6 +14,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import net.dailyok.android.data.models.CheckIn
+import net.dailyok.android.data.models.CheckInRequest
+import net.dailyok.android.data.models.CheckInRequestStatus
 import net.dailyok.android.data.models.UrgentKind
 import net.dailyok.android.data.models.UrgentSendResult
 import net.dailyok.android.network.ApiService
@@ -275,17 +277,30 @@ class CheckInService @Inject constructor(
         }
     }
 
-    suspend fun getTodayPendingRequest(receiverId: String, familyId: String): net.dailyok.android.data.models.CheckInRequest? {
+    /**
+     * The newest request from today that an "I'm OK" would still answer: one that
+     * is pending, or a scheduled window already marked missed. A missed day-level
+     * request doesn't count once there is a check-in, because the server answers
+     * a second one with the first. Null when there is none or it can't be read.
+     */
+    suspend fun latestOpenRequest(receiverId: String, familyId: String, timezone: String? = null): CheckInRequest? {
         try {
-            val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+            val zone = try {
+                timezone?.let { ZoneId.of(it) } ?: ZoneId.systemDefault()
+            } catch (_: Exception) { ZoneId.systemDefault() }
+            val startOfDay = LocalDate.now(zone).atStartOfDay(zone).toInstant()
             return supabase.postgrest.from("checkin_requests")
                 .select {
                     filter { eq("receiver_id", receiverId) }
                     filter { eq("family_id", familyId) }
-                    filter { eq("status", "pending") }
-                    filter { gte("created_at", "${today}T00:00:00") }
+                    filter { isIn("status", listOf("pending", "missed")) }
+                    filter { gte("created_at", startOfDay.toString()) }
+                    order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
                 }
-                .decodeSingleOrNull()
+                .decodeList<CheckInRequest>()
+                .firstOrNull { it.status == CheckInRequestStatus.Pending || it.slotKey != null }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             return null
         }

@@ -87,6 +87,10 @@ data class DaySchedule(
     /** Every time for [day], ascending. Empty when nothing is scheduled. */
     fun timesForDay(day: String): List<String> =
         multiTimes?.get(day)?.takeIf { it.isNotEmpty() }?.sorted() ?: listOfNotNull(timeForDay(day))
+
+    /** [day]'s windows as "HH:mm" with the earliest moved to [first] and the others kept. */
+    fun timesWithFirst(day: String, first: String): List<String> =
+        (listOf(first) + timesForDay(day).drop(1).map { it.take(5) }).distinct().sorted()
 }
 
 @Serializable

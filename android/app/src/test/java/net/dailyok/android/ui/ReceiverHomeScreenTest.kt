@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import net.dailyok.android.ui.screens.receiver.ReceiverHomeScreen
 import net.dailyok.android.viewmodels.ReceiverUiState
@@ -54,6 +55,18 @@ class ReceiverHomeScreenTest {
         }
 
         composeTestRule.onNodeWithText("I'm OK").assertIsDisplayed()
+    }
+
+    @Test
+    fun `opening the screen reloads today's state`() {
+        val viewModel = createViewModel()
+
+        composeTestRule.setContent {
+            ReceiverHomeScreen(viewModel = viewModel, authViewModel = mockk(relaxed = true))
+        }
+        composeTestRule.waitForIdle()
+
+        verify { viewModel.refresh() }
     }
 
     @Test

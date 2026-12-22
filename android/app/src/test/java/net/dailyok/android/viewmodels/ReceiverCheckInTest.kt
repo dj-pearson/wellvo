@@ -7,8 +7,10 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -30,6 +32,7 @@ import net.dailyok.android.testing.FakeBackend.Companion.json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -52,10 +55,19 @@ class ReceiverCheckInTest {
 
     private var settings = settingsJson()
     private var checkins = "[]"
+    private var requests = "[]"
+    private var serverDown = false
+    private var holdRequests: CompletableDeferred<Unit>? = null
     private var onRespond: suspend MockRequestHandleScope.(FakeBackend.Call) -> HttpResponseData =
         { json("""{"success":true}""") }
 
     private val backend = FakeBackend(userId = "r1") { call ->
+        if (serverDown) throw java.io.IOException("Network is unreachable")
+        if (call.function == "checkin_requests") {
+            val answer = requests
+            holdRequests?.await()
+            return@FakeBackend json(answer)
+        }
         when (call.function) {
             "family_members" -> json(MEMBER)
             "receiver_settings" -> json("[$settings]")
@@ -154,6 +166,137 @@ class ReceiverCheckInTest {
         val state = viewModel.await { it.errorMessage != null }
         assertFalse(state.hasCheckedInToday)
         assertEquals("Not a receiver in this family", state.errorMessage)
+    }
+
+    // -- A second window the same day --
+
+    private fun checkInAt(at: Instant, type: String = "ok") = """[{"id":"c1","receiver_id":"r1","family_id":"f1",
+        "source":"app","response_type":"$type","checked_in_at":"$at"}]"""
+
+    private fun requestAt(at: Instant, status: String = "pending", slot: String? = "20:00") = """[{"id":"q1",
+        "family_id":"f1","receiver_id":"r1","requested_by":"o1","type":"scheduled","status":"$status",
+        "created_at":"$at","escalation_step":0,"slot_key":${slot?.let { "\"$it\"" }}}]"""
+
+    /** Noon-ish in [noonZone], so an hour or two either way is still today. */
+    private fun hoursAgo(hours: Long) = Instant.now().minusSeconds(hours * 3600)
+
+    @Test
+    fun `the next window brings the I'm OK button back`() {
+        settings = settingsJson(timezone = noonZone)
+        checkins = checkInAt(hoursAgo(3))
+        requests = requestAt(hoursAgo(1))
+        val viewModel = viewModel()
+
+        assertFalse("the family is waiting", viewModel.uiState.value.hasCheckedInToday)
+        assertEquals("q1", viewModel.uiState.value.pendingRequestId)
+
+        viewModel.checkIn()
+        assertTrue(viewModel.await { it.hasCheckedInToday }.hasCheckedInToday)
+    }
+
+    @Test
+    fun `a window already marked missed can still be answered`() {
+        settings = settingsJson(timezone = noonZone)
+        checkins = checkInAt(hoursAgo(3))
+        requests = requestAt(hoursAgo(2), status = "missed")
+
+        assertFalse(viewModel().uiState.value.hasCheckedInToday)
+    }
+
+    @Test
+    fun `a request older than the answer does not ask again`() {
+        settings = settingsJson(timezone = noonZone)
+        checkins = checkInAt(hoursAgo(1), type = "need_help")
+        requests = requestAt(hoursAgo(2))
+        val state = viewModel().uiState.value
+
+        assertTrue(state.hasCheckedInToday)
+        assertEquals(CheckInResponseType.NeedHelp, state.urgentResponse)
+    }
+
+    @Test
+    fun `a missed day-level request does not ask again after a check-in`() {
+        // The server would answer with the earlier check-in and leave the
+        // request missed, so the button would never go away.
+        settings = settingsJson(timezone = noonZone)
+        checkins = checkInAt(hoursAgo(3))
+        requests = requestAt(hoursAgo(2), status = "missed", slot = null)
+
+        assertTrue(viewModel().uiState.value.hasCheckedInToday)
+    }
+
+    @Test
+    fun `coming back to the app asks for the window that opened meanwhile`() {
+        settings = settingsJson(timezone = noonZone)
+        checkins = checkInAt(hoursAgo(3))
+        val viewModel = viewModel()
+        assertTrue(viewModel.uiState.value.hasCheckedInToday)
+
+        requests = requestAt(hoursAgo(1))
+        viewModel.comeBack()
+
+        val state = viewModel.await { !it.hasCheckedInToday }
+        assertFalse("no spinner over the button", state.isLoading)
+        assertEquals("q1", state.pendingRequestId)
+    }
+
+    @Test
+    fun `coming back offline keeps today's check-in but not yesterday's`() {
+        settings = settingsJson(timezone = noonZone)
+        checkins = checkInAt(hoursAgo(3))
+        val today = viewModel()
+        serverDown = true
+        today.comeBack()
+        today.comeBack()
+        assertTrue(today.uiState.value.hasCheckedInToday)
+        assertNull(today.uiState.value.errorMessage)
+
+        serverDown = false
+        checkins = "[]"
+        // An answer from this session, 24 hours old: the app stayed open overnight.
+        val yesterday = viewModel()
+        val row = checkInAt(hoursAgo(24))
+        onRespond = { json("""{"success":true,"alerted":true,"checkin":${row.removeSurrounding("[", "]")}}""") }
+        yesterday.sendUrgentRequest(UrgentKind.CallMe)
+        yesterday.await { it.hasCheckedInToday }
+        serverDown = true
+        yesterday.comeBack()
+
+        yesterday.await { !it.hasCheckedInToday }
+        assertNull(yesterday.uiState.value.lastCheckIn)
+    }
+
+    @Test
+    fun `a reload that began before the tap does not undo it`() {
+        settings = settingsJson(timezone = noonZone)
+        requests = requestAt(hoursAgo(1))
+        val viewModel = viewModel()
+        val gate = CompletableDeferred<Unit>()
+        holdRequests = gate
+
+        viewModel.comeBack()
+        waitUntil { backend.callsTo("checkin_requests").size == 2 }
+        checkins = checkInAt(Instant.now())
+        viewModel.checkIn()
+        viewModel.await { it.hasCheckedInToday }
+        // The next reload starts only once this one is over, and is held in turn.
+        holdRequests = CompletableDeferred()
+        gate.complete(Unit)
+        viewModel.comeBack()
+
+        assertTrue(viewModel.uiState.value.hasCheckedInToday)
+        assertNotNull(viewModel.uiState.value.lastCheckIn)
+    }
+
+    private fun waitUntil(done: () -> Boolean) = runBlocking { withTimeout(10_000) { while (!done()) delay(5) } }
+
+    /** Reload, once the load before it is over: a reload during a load is skipped. */
+    private fun ReceiverViewModel.comeBack() {
+        val before = backend.callsTo("family_members").size
+        waitUntil {
+            refresh()
+            backend.callsTo("family_members").size > before
+        }
     }
 
     // -- Urgent requests --

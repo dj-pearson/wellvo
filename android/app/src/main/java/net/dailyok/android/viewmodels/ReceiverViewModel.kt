@@ -6,6 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.postgrest
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -87,6 +88,11 @@ class ReceiverViewModel @Inject constructor(
     /** Null until loaded; decides which window an "I'm OK" answers. */
     private var settings: ReceiverSettings? = null
 
+    private var loadJob: Job? = null
+
+    /** Counts answers given here, so a load that started before one can't undo it on screen. */
+    private var answersGiven = 0
+
     init {
         loadReceiverState()
         viewModelScope.launch {
@@ -98,11 +104,29 @@ class ReceiverViewModel @Inject constructor(
         }
     }
 
-    private fun loadReceiverState() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
+    /**
+     * The screen is in front again. The app can stay open for days, so without
+     * this it still says "You're all set!" when the next window comes round.
+     */
+    fun refresh() {
+        if (loadJob?.isActive == true) return
+        val state = _uiState.value
+        loadReceiverState(quiet = state.familyId != null && state.errorMessage == null)
+    }
+
+    /** [quiet] keeps what is on screen while loading and when loading fails. */
+    private fun loadReceiverState(quiet: Boolean = false) {
+        loadJob = viewModelScope.launch {
+            if (!quiet) _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
+            val answersBefore = answersGiven
             try {
-                val userId = supabase.auth.currentUserOrNull()?.id ?: return@launch
+                // Loads the stored session first: coming back from the
+                // background it may not be in memory yet.
+                val userId = checkInService.currentUserId()
+                if (userId == null) {
+                    if (quiet) expireYesterday()
+                    return@launch
+                }
 
                 val member = supabase.postgrest.from("family_members")
                     .select {
@@ -162,9 +186,11 @@ class ReceiverViewModel @Inject constructor(
                     false
                 }
 
-                val pendingRequest = if (todayCheckIn == null) {
-                    checkInService.getTodayPendingRequest(userId, member.familyId)
-                } else null
+                // Asked for after the last answer: a later window, or the family
+                // checking in again. Either still needs an "I'm OK".
+                val openRequest = checkInService.latestOpenRequest(userId, member.familyId, settings?.timezone)
+                    ?.takeIf { todayCheckIn == null || isAfter(it.createdAt, todayCheckIn.checkedInAt) }
+                val answered = todayCheckIn != null && openRequest == null
 
                 // Streak + 7-day consistency from the receiver's own 30-day
                 // history. Failures are non-fatal — chips just stay hidden.
@@ -177,27 +203,83 @@ class ReceiverViewModel @Inject constructor(
                     0 to 0
                 }
 
+                if (answersGiven != answersBefore) {
+                    _uiState.value = _uiState.value.copy(isLoading = false)
+                    return@launch
+                }
+
+                if (!answered) forgetLastAnswer()
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     familyId = member.familyId,
                     receiverId = userId,
-                    hasCheckedInToday = todayCheckIn != null || savedOffline,
+                    hasCheckedInToday = answered || savedOffline,
                     checkInSavedOffline = savedOffline,
                     lastCheckIn = todayCheckIn,
-                    pendingRequestId = pendingRequest?.id,
+                    pendingRequestId = openRequest?.id,
                     nextCheckInTime = computeNextCheckInTime(settings),
                     receiverName = member.user?.displayName ?: "",
                     isKidMode = settings?.receiverMode == net.dailyok.android.data.models.ReceiverMode.Kid,
                     streakDays = streakDays,
                     consistencyPercent = consistencyPercent
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (quiet) {
+                    if (answersGiven == answersBefore) expireYesterday()
+                    return@launch
+                }
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     errorMessage = e.message ?: "Failed to load check-in status."
                 )
             }
         }
+    }
+
+    /** With no answer from the server, yesterday's check-in still must not count for today. */
+    private suspend fun expireYesterday() {
+        val state = _uiState.value
+        val familyId = state.familyId ?: return
+        val receiverId = state.receiverId ?: return
+        if (!state.hasCheckedInToday || state.lastCheckIn?.let {
+                checkInService.isWithinLocalToday(it.checkedInAt, settings?.timezone)
+            } == true) return
+        val queued = try {
+            offlineCheckInService.hasQueuedToday(familyId, receiverId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (queued) return
+        forgetLastAnswer()
+        _uiState.value = _uiState.value.copy(
+            hasCheckedInToday = false,
+            checkInSavedOffline = false,
+            lastCheckIn = null,
+            pendingRequestId = null
+        )
+    }
+
+    /** The follow-up questions belong to the answer they came after. */
+    private fun forgetLastAnswer() {
+        _uiState.value = _uiState.value.copy(
+            showMoodSelector = false,
+            showLocationSelector = false,
+            showKidResponseButtons = false,
+            selectedMood = null,
+            selectedLocationLabel = null,
+            selectedKidResponse = null
+        )
+    }
+
+    /** False when either time can't be read, which leaves the check-in standing. */
+    private fun isAfter(time: String, other: String): Boolean = try {
+        java.time.OffsetDateTime.parse(time).isAfter(java.time.OffsetDateTime.parse(other))
+    } catch (_: Exception) {
+        false
     }
 
     fun checkIn() {
@@ -208,6 +290,7 @@ class ReceiverViewModel @Inject constructor(
         // scheduled/on-demand notification there's no pending request row, so
         // the edge function records the check-in via receiver_id+family_id.
         val requestId = state.pendingRequestId
+        answersGiven++
 
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isCheckingIn = true, errorMessage = null)
@@ -405,6 +488,7 @@ class ReceiverViewModel @Inject constructor(
             )
             return
         }
+        answersGiven++
         _uiState.value = state.copy(urgent = UrgentState.Sending(kind), showKidResponseButtons = false)
 
         viewModelScope.launch {
