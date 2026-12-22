@@ -8,15 +8,12 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import net.dailyok.android.data.models.CheckInResponseType
@@ -31,13 +28,13 @@ import net.dailyok.android.services.OfflineCheckInService
 import net.dailyok.android.services.UrgentContacts
 import net.dailyok.android.testing.FakeBackend
 import net.dailyok.android.testing.FakeBackend.Companion.json
-import org.junit.After
+import net.dailyok.android.testing.MainThreadRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -46,7 +43,6 @@ import java.time.Instant
 import java.time.ZoneOffset
 
 /** The receiver's home screen against a scripted server. */
-@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
 class ReceiverCheckInTest {
@@ -96,11 +92,8 @@ class ReceiverCheckInTest {
         }
     }
 
-    @Before
-    fun setUp() = Dispatchers.setMain(Dispatchers.Unconfined)
-
-    @After
-    fun tearDown() = Dispatchers.resetMain()
+    @get:Rule
+    val main = MainThreadRule()
 
     private fun settingsJson(schedule: String = """"schedule_type":"daily"""", timezone: String = "UTC") = """
         {"id":"s","family_member_id":"m","checkin_time":"09:00:00","timezone":"$timezone","grace_period_minutes":30,
@@ -109,7 +102,10 @@ class ReceiverCheckInTest {
          "geofence_radius_meters":500,"location_alert_enabled":false,"receiver_mode":"standard",
          "schedule_paused":false,$schedule}"""
 
-    private fun viewModel() = ReceiverViewModel(backend.client, checkInService, offline, mockk(relaxed = true), background, contacts)
+    private fun startViewModel() =
+        main.own(ReceiverViewModel(backend.client, checkInService, offline, mockk(relaxed = true), background, contacts))
+
+    private fun viewModel() = startViewModel()
         .also { it.await { state -> !state.isLoading } }
 
     private fun ReceiverViewModel.await(until: (ReceiverUiState) -> Boolean): ReceiverUiState = runBlocking {
@@ -152,6 +148,7 @@ class ReceiverCheckInTest {
         assertTrue(saved.checkInSavedOffline)
         assertFalse(saved.showMoodSelector)
         pending.value = 1
+        runBlocking { yield() } // The view model sees it queued.
 
         checkins = """[{"id":"c1","receiver_id":"r1","family_id":"f1","source":"app","response_type":"ok",
             "checked_in_at":"${Instant.now()}"}]"""
@@ -403,7 +400,7 @@ class ReceiverCheckInTest {
         checkins = checkedIn
         val gate = CompletableDeferred<Unit>()
         holdRequests = gate
-        val viewModel = ReceiverViewModel(backend.client, checkInService, offline, mockk(relaxed = true), background, contacts)
+        val viewModel = startViewModel()
 
         assertEquals(UrgentState.Sent(UrgentKind.NeedHelp), viewModel.ask(UrgentKind.NeedHelp))
         assertEquals("f1", sent().single()["family_id"]?.jsonPrimitive?.content)

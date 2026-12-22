@@ -263,6 +263,8 @@ class AuthViewModel @Inject constructor(
 
     /** Invite / auto-join abandoned: back to the start choice. */
     fun onJoinCancelled() {
+        // Auto-join already put them in a family, whatever became of the link.
+        if (_pendingAutoJoin.value != null) return onJoinedResolveRole()
         _pendingAutoJoin.value = null
         _setupChoice.value = SetupChoice.None
         if (_membership.value !is Membership.Member) _membership.value = Membership.None

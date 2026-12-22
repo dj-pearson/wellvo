@@ -95,9 +95,17 @@ class ReceiverOnboardingViewModel @Inject constructor(
      * Redeem the invite link's token. This used to only reload settings — it
      * never called the server — so a receiver who arrived by link was shown
      * "all set" for a family they had not joined.
+     *
+     * Once per token: the screen asks again when it is recreated (the phone is
+     * turned), and a used token is refused.
      */
     fun acceptInvite(token: String) {
+        if (token == lastToken) return
         lastToken = token
+        redeem(token)
+    }
+
+    private fun redeem(token: String) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null, joinFailed = false)
             try {
@@ -108,8 +116,12 @@ class ReceiverOnboardingViewModel @Inject constructor(
                 )
                 loadReceiverSettings()
             } catch (e: net.dailyok.android.network.DailyOKError.Rejected) {
-                if (e.status == 409) {
-                    // "Already a member of this family" — the link tapped twice.
+                // 409: "Already a member of this family" — the link tapped twice.
+                // A used token gets the same refusal as a bad one, and it is used when
+                // auto-join matched their phone number at sign-in, or when the answer
+                // to an earlier try was lost. This screen is only for people who had
+                // no family, so having one now means the invite worked.
+                if (e.status == 409 || hasFamily()) {
                     loadReceiverSettings()
                 } else {
                     _uiState.value = _uiState.value.copy(isLoading = false, joinFailed = true, errorMessage = e.message)
@@ -125,7 +137,24 @@ class ReceiverOnboardingViewModel @Inject constructor(
     }
 
     fun retryJoin() {
-        lastToken?.let { acceptInvite(it) }
+        lastToken?.let { redeem(it) }
+    }
+
+    /** False when it can't be looked up, so an unknown is never shown as joined. */
+    private suspend fun hasFamily(): Boolean = try {
+        val userId = supabase.auth.currentUserOrNull()?.id
+        userId != null && supabase.postgrest.from("family_members")
+            .select {
+                filter { eq("user_id", userId) }
+                filter { eq("status", "active") }
+                limit(1)
+            }
+            .decodeList<FamilyMember>()
+            .isNotEmpty()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     fun advance() {

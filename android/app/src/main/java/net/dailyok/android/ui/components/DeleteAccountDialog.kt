@@ -1,5 +1,6 @@
 package net.dailyok.android.ui.components
 
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -10,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -19,9 +21,15 @@ import net.dailyok.android.viewmodels.AuthViewModel
 /**
  * Account deletion for people without the owner's Settings screen. Google Play
  * requires a way to delete an account inside any app that can create one.
+ *
+ * Uses the activity's AuthViewModel. A new one would look up the membership and try
+ * auto-join again, joining someone to a family behind the screen they are on.
  */
 @Composable
-fun DeleteAccountDialog(onDismiss: () -> Unit, viewModel: AuthViewModel = hiltViewModel()) {
+fun DeleteAccountDialog(
+    onDismiss: () -> Unit,
+    viewModel: AuthViewModel = hiltViewModel(LocalContext.current as ComponentActivity)
+) {
     val state by viewModel.uiState.collectAsState()
     GlassAlertDialog(
         onDismissRequest = onDismiss,

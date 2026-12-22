@@ -330,7 +330,7 @@ their need.
   `free_tier_expires_at` 90 days from the migration date and trigger a push
   campaign pointing at Caregiver.
 - [ ] Update Android mirroring in
-  `android/app/src/main/java/net/dailyok/android/services/SubscriptionService.kt`.
+  `android/app/src/full/java/net/dailyok/android/services/SubscriptionService.kt`.
 - [ ] Update subscription unit tests in
   `ios/Daily OKTests/SubscriptionServiceTests.swift` and
   `android/app/src/test/java/net/dailyok/android/services/SubscriptionServiceTest.kt`.

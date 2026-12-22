@@ -18,6 +18,7 @@ import net.dailyok.android.data.models.AppUser
 import net.dailyok.android.data.models.UserRole
 import net.dailyok.android.network.ApiService
 import net.dailyok.android.network.AutoJoinResponse
+import net.dailyok.android.network.AutoJoinResult
 import net.dailyok.android.network.DailyOKError
 import net.dailyok.android.services.AnalyticsService
 import net.dailyok.android.services.AuthService
@@ -106,6 +107,22 @@ class AuthViewModelTest {
         advanceUntilIdle()
         assertEquals(AuthUiState(), vm.uiState.value)
         assertEquals(Membership.Resolving, vm.membership.value)
+    }
+
+    @Test
+    fun `backing out of a link after auto-join goes to the family they are in`() = runTest {
+        every { authService.currentUserId() } returns "u1"
+        coEvery { authService.currentMembershipRole() } returnsMany listOf(null, UserRole.Receiver)
+        coEvery { apiService.checkAutoJoinResult(any()) } returns AutoJoinResult("f1", "receiver", null)
+        val vm = createViewModel()
+        vm.resolveMembership()
+        assertEquals(Membership.None, vm.membership.value)
+
+        vm.onJoinCancelled()
+        advanceUntilIdle()
+
+        assertEquals(Membership.Member(UserRole.Receiver), vm.membership.value)
+        assertNull(vm.pendingAutoJoin.value)
     }
 
     @Test
