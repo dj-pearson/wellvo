@@ -79,7 +79,8 @@ ALTER DATABASE dailyok SET app.service_role_key = 'your-service-role-key';
    - `APNS_PRIVATE_KEY` — base64-encoded .p8 key
    - `APNS_ENVIRONMENT` — `development` or `production`
    - `SUPABASE_NETWORK` — Docker network name from step 1
-4. Deploy
+4. Set **Advanced > Build > Source commit availability** to **Available during build**, or the deploy workflow cannot confirm the new container (see `docs/runbooks/edge-functions-image.md`)
+5. Deploy
 
 ### 4. Configure Cloudflare DNS
 

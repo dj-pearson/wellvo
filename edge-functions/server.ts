@@ -20,6 +20,9 @@ for (const varName of REQUIRED_ENV_VARS) {
 
 const PORT = parseInt(Deno.env.get("PORT") || "9000"); // Optional, defaults to 9000
 
+// Baked into the image by the Dockerfile; null when the build did not set it.
+const BUILD_COMMIT = Deno.env.get("BUILD_COMMIT")?.trim() || null;
+
 // Import auth
 import { verifyRequest, type AuthResult } from "./shared/auth.ts";
 import { checkRateLimit, checkServiceRoleRateLimit, PG_CRON_ROUTES } from "./shared/rate-limiter.ts";
@@ -169,7 +172,7 @@ async function handler(req: Request): Promise<Response> {
 
   // Health check (no auth required)
   if (path === "/health") {
-    return jsonWithCors({ status: "ok", service: "dailyok-edge-functions" }, 200, req);
+    return jsonWithCors({ status: "ok", service: "dailyok-edge-functions", commit: BUILD_COMMIT }, 200, req);
   }
 
   // Enforce request body size limit for POST requests

@@ -14,6 +14,7 @@ runbook is self-contained; this index just tracks what exists and its cadence.
 | Runbook | Trigger |
 | --- | --- |
 | [Database migrations and backups](supabase-migrations.md) | First run of the migration workflow (baseline and handover), a failed migration, or a restore |
+| [Edge functions image and deploy](edge-functions-image.md) | The deploy workflow failed at the vulnerability gate or the health check, or Deno needs an update |
 
 Add new runbooks under `docs/` and link them here with their trigger and
 cadence.
