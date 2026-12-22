@@ -43,6 +43,9 @@ class OfflineCheckInService @Inject constructor(
     /** Reconnecting and opening the home screen both sync; two at once would send a row twice. */
     private val syncMutex = Mutex()
 
+    /** Held from read to publish, or a slow early read could overwrite a newer count. */
+    private val countMutex = Mutex()
+
     private val _isOffline = MutableStateFlow(false)
     val isOffline: StateFlow<Boolean> = _isOffline.asStateFlow()
 
@@ -225,7 +228,7 @@ class OfflineCheckInService @Inject constructor(
         private val PERMANENT_REJECTIONS = setOf(400, 403, 404, 409, 410, 422)
     }
 
-    private suspend fun refreshPendingCount() {
+    private suspend fun refreshPendingCount() = countMutex.withLock {
         _pendingOfflineCount.value = offlineCheckInDao.getUnsynced().size
     }
 }

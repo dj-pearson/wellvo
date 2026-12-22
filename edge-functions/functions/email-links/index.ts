@@ -87,7 +87,7 @@ async function acknowledge(eventId: string, confirmed: boolean): Promise<Page> {
       return {
         status: 200,
         heading: `Are you checking on ${name}?`,
-        text: "Your family will see in the app that you are looking after it. " +
+        text: "The app will show the others that you are looking after it. " +
           `Daily OK can still alert others until ${name} checks in.`,
         button: "I've got this",
       };

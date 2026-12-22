@@ -42,6 +42,7 @@ export function buildFriendAlert(name: string, receiverId: string, requestId: st
     },
     sms: `Daily OK: ${name} missed a check-in and hasn't answered our reminders. ${ASKED_US} ` +
       `Please call or text them. Reply STOP to opt out.`,
+    email: { kind: "missed_checkin", title, text: body, receiverName: name, checkinRequestId: requestId },
   };
 }
 

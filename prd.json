@@ -5644,8 +5644,8 @@
         "test, assembleReceiverDebug and bundleReceiverRelease succeed; RELEASE.md lists what the operator must do in Play Console"
       ],
       "priority": 198,
-      "passes": false,
-      "notes": "OPEN. Android + DB. Migration 00061. Depends on TOP-004 and TOP-008."
+      "passes": true,
+      "notes": "DONE 2026-12-22 (wave 4). Receiver flavour, waitlist (00061), install-referrer invites, 'I need help'. compileSdk/targetSdk 36 per https://developer.android.com/google/play/requirements/target-sdk: 'Starting August 31 2026: New apps and app updates must target Android 16 (API level 36) or higher'. Not run on a device, no signed bundle built. Operator steps: android/RELEASE.md. Both flavours share one versionCode sequence."
     },
     {
       "id": "TOP-012",
@@ -5660,8 +5660,8 @@
         "User-supplied names are escaped in HTML, with a test"
       ],
       "priority": 199,
-      "passes": false,
-      "notes": "OPEN. Edge + DB. Migration 00062. Depends on TOP-001 and TOP-006. Provider account and DNS are the operator's."
+      "passes": true,
+      "notes": "DONE 2026-12-22 (wave 4). Resend behind shared/email.ts, 00062, signed links, per-category unsubscribe. Off until RESEND_API_KEY, EMAIL_FROM and EMAIL_LINK_SECRET are set. No screen turns alert emails on yet: TOP-025. 'Sent' means the provider accepted it; bounces are not read back."
     },
     {
       "id": "TOP-013",
@@ -5720,8 +5720,8 @@
         "SQL and Deno tests cover both modes and prove a family-mode owner cannot use the solo path"
       ],
       "priority": 203,
-      "passes": false,
-      "notes": "OPEN. Edge + DB. Migration 00065. Depends on TOP-006. No new SKU here; pricing is the operator's decision."
+      "passes": true,
+      "notes": "DONE 2026-12-22 (wave 4). 00065 families.mode, set_family_mode, solo escalation to friends. Nothing in the product can add a friend yet: TOP-024. If origin/claude/ios-app-deep-dive-cm3nu0 merges later, its guard_families_client_write and redeem_invite must keep the mode rules."
     },
     {
       "id": "TOP-017",
@@ -5735,7 +5735,7 @@
       ],
       "priority": 204,
       "passes": false,
-      "notes": "OPEN. iOS. Depends on TOP-005 and TOP-016. Needs the iOS Tests workflow."
+      "notes": "OPEN. iOS. Depends on TOP-005, TOP-016 and TOP-024 (adding a friend). Needs the iOS Tests workflow."
     },
     {
       "id": "TOP-018",
@@ -5786,13 +5786,13 @@
       "title": "Internal database jobs run only as the server",
       "description": "As the operator, I want pg_cron functions callable only by the server. A privilege check on a fully migrated database shows client roles can execute dispatch and escalation functions.",
       "acceptanceCriteria": [
-        "Migration 00066 revokes EXECUTE from PUBLIC, anon and authenticated on every function that exists only for pg_cron or the edge server, after listing every SECURITY DEFINER function and checking iOS, Android and website for callers",
+        "Migration 00068 revokes EXECUTE from PUBLIC, anon and authenticated on every function that exists only for pg_cron or the edge server, after listing every SECURITY DEFINER function and checking iOS, Android and website for callers",
         "Every RPC a shipped client calls keeps working, asserted by a SQL test under the authenticated role",
         "The cron owner and service_role keep access, asserted by test"
       ],
       "priority": 208,
       "passes": false,
-      "notes": "OPEN. DB. Migration 00066. Runs after the other migrations so it covers their functions."
+      "notes": "OPEN. DB. Migration 00068. Runs after the other migrations so it covers their functions."
     },
     {
       "id": "TOP-022",
@@ -5822,6 +5822,36 @@
       "priority": 210,
       "passes": false,
       "notes": "OPEN. iOS + Android + DB. Depends on TOP-005, TOP-008, TOP-022. Found reviewing wave 3."
+    },
+    {
+      "id": "TOP-024",
+      "title": "Owners can add someone who gets the alerts",
+      "description": "As an owner, or someone checking in for myself, I want to invite a sibling or friend who is alerted when a check-in is missed. The database, plans and escalation all have viewers, but no route or screen creates a viewer invite, so step 3 alerts have nobody to go to.",
+      "acceptanceCriteria": [
+        "An owner-only route creates, lists and revokes viewer invites, and removes a viewer; the invite links and codes redeem through the existing redeem paths",
+        "The plan's viewer limit is enforced when inviting and when redeeming, under concurrency; a full plan gets a distinct error an app can show",
+        "A solo family on the free plan may have one friend, set in one place, so 'For myself' can alert someone; family-mode limits are unchanged (migration 00066)",
+        "An accepted viewer appears in escalation step 3, or step 2 for a solo family, asserted end to end in tests",
+        "Older apps are unaffected: invite-receiver's requests and responses do not change"
+      ],
+      "priority": 211,
+      "passes": false,
+      "notes": "OPEN. Edge + DB. Migration 00066. Depends on TOP-016. Found reviewing wave 4. The free friend is a product decision for the operator to confirm; it is one constant."
+    },
+    {
+      "id": "TOP-025",
+      "title": "Switches for alert emails, and a screen to add a viewer",
+      "description": "As an owner or viewer, I want to turn on email alerts and, as an owner, add a viewer, from the app.",
+      "acceptanceCriteria": [
+        "iOS and Android settings read and write email_preferences.safety_alerts, name the confirmed address used, and say when the account has none",
+        "A failed save puts the switch back and says so; the switch is hidden when the table is missing",
+        "iOS family settings list viewers and pending viewer invites, and add and remove them through TOP-024's routes, showing the plan limit plainly",
+        "The privacy policy and docs/COMPLIANCE_AUDIT.md name the email provider and what it receives",
+        "Unit tests cover each; the iOS Tests workflow passes"
+      ],
+      "priority": 212,
+      "passes": false,
+      "notes": "OPEN. iOS + Android + website. Depends on TOP-012 and TOP-024."
     }
   ]
 }

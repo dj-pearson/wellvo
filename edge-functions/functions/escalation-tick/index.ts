@@ -297,9 +297,8 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
   const recipients = (viewers ?? []).map((v: { user_id: string }) => ({ userId: v.user_id, role: "viewer" as const }));
 
   if (solo) {
-    const friendAlert = buildFriendAlert(
-      sanitizeDisplayName(receiver?.display_name || "Your friend"), receiver_id, request_id);
-    return await runStep(body, escalation_step, recipients, friendAlert, true);
+    const friend = sanitizeDisplayName(receiver?.display_name || "Your friend");
+    return await runStep(body, escalation_step, recipients, buildFriendAlert(friend, receiver_id, request_id), true);
   }
 
   const name = sanitizeDisplayName(receiver?.display_name || "A family member");

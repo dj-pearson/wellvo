@@ -1,4 +1,4 @@
-import { assertEquals } from "std/assert/mod.ts";
+import { assertEquals, assertStringIncludes } from "std/assert/mod.ts";
 import { withFakeDb } from "../../shared/fake-db_fixture.ts";
 import { EMAIL_ENV, fakeEmail, quietly } from "../../shared/email_fixture.ts";
 
@@ -16,6 +16,8 @@ function step(
   env: Record<string, string> = EMAIL_ENV,
   /** Turns texts on, and answers for Twilio. */
   twilio?: () => Response,
+  /** Set when the person who missed it is also the owner of a solo family. */
+  soloOwner?: string,
 ) {
   return quietly(async () => {
     const { result, calls } = await withFakeDb(
@@ -33,6 +35,7 @@ function step(
         if (method !== "GET") return { status: 204, body: null };
         const rows: Record<string, unknown> = {
           checkin_requests: { status: "pending" },
+          families: { owner_id: soloOwner, mode: "solo" },
           push_tokens: [],
           users: { display_name: "Rae", phone: twilio ? "+15005550010" : null },
           family_members: query.get("role") === "eq.viewer" ? [{ user_id: "viewer-1" }, { user_id: "viewer-2" }] : { id: "m" },
@@ -47,7 +50,7 @@ function step(
             method: "POST",
             body: JSON.stringify({
               request_id: "request",
-              receiver_id: "receiver",
+              receiver_id: soloOwner ?? "receiver",
               family_id: "family",
               owner_id: "owner",
               escalation_step: n,
@@ -134,6 +137,15 @@ Deno.test("an accepted email is not repeated when its log row was lost", async (
   await step(2, mail);
   assertEquals((await step(2, mail, [])).log[0].status, "sent");
   assertEquals(mail.requests.length, 1);
+});
+
+Deno.test("in a solo family the friends are emailed, in words meant for friends, and the owner is not", async () => {
+  const mail = fakeEmail();
+  mail.addresses = { owner: "owner@example.test", "viewer-1": "one@example.test" };
+  const { log } = await step(2, mail, [], EMAIL_ENV, undefined, "owner");
+  assertEquals(mail.requests.map((r) => [r.body.to[0], r.body.subject]), [["one@example.test", "Rae missed a check-in"]]);
+  assertStringIncludes(mail.requests[0].body.text, "one of the friends they asked us to tell");
+  assertEquals(log.map((r) => `${r.user_id} ${r.status}`).sort(), ["viewer-1 sent", "viewer-2 failed"]);
 });
 
 Deno.test("the person who missed the check-in is not emailed", async () => {

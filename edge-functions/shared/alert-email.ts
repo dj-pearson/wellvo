@@ -28,7 +28,7 @@ export function sendAlertEmail(recipient: AlertRecipient, alert: AlertEmail): Pr
     alertId: alert.alertId,
     checkinRequestId: alert.checkinRequestId,
     compose: async (event, config) => ({
-      subject: `${alert.title}: ${alert.receiverName}`,
+      subject: alert.title.includes(alert.receiverName) ? alert.title : `${alert.title}: ${alert.receiverName}`,
       paragraphs: [
         alert.text,
         `Please call ${alert.receiverName} or check on them in person. ` +

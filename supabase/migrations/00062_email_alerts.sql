@@ -15,9 +15,8 @@
 --     the app to anything.
 --   * acknowledge_from_email(): the "I've got this" button in an alert email.
 --     Writes the acknowledgement columns of 00039.
---   * export_user_data(): 00049's body plus the two new tables, and a fix: it read
---     invite_tokens.created_by, a column that does not exist, so every export
---     failed. Invites are now found, and attributed, through the family's owner.
+--   * export_user_data(): 00061's body plus the two new tables. Invites are also
+--     attributed again, to the family's owner.
 --     Erasure needs no change: both new tables cascade from users.
 --
 -- BACKWARD-COMPATIBLE (CLAUDE.md, section A): new tables and functions, one new
@@ -239,7 +238,7 @@ BEGIN
                 'created_at', it.created_at
             )), '[]'::jsonb)
             FROM invite_tokens it JOIN families f ON f.id = it.family_id
-            WHERE f.owner_id = p_user_id
+            WHERE f.owner_id = p_user_id OR it.used_by = p_user_id
         ),
         'alerts', (
             SELECT COALESCE(jsonb_agg(row_to_json(a)), '[]'::jsonb)
@@ -278,6 +277,10 @@ BEGIN
         'wellness_signals', (
             SELECT COALESCE(jsonb_agg(row_to_json(ws)), '[]'::jsonb)
             FROM wellness_signals ws WHERE ws.receiver_id = p_user_id
+        ),
+        'android_owner_waitlist', (
+            SELECT COALESCE(jsonb_agg(row_to_json(w)), '[]'::jsonb)
+            FROM android_owner_waitlist w WHERE w.user_id = p_user_id
         ),
         'email_preferences', (
             SELECT row_to_json(ep) FROM email_preferences ep WHERE ep.user_id = p_user_id
