@@ -1,4 +1,13 @@
-FROM denoland/deno:2.1.4
+# The one place the Deno version is written: edge-functions-check.yml reads it
+# from this line, so CI checks with the version that runs. How to move it, and
+# why Debian rather than Alpine: docs/runbooks/edge-functions-image.md
+FROM denoland/deno:2.9.9@sha256:e67caa938875cd44bfa65eb1eca61b5a3f8468da63180d0bdbec293523af3458
+
+# Security fixes Debian has published since the base image was built. The deploy
+# workflow builds without a layer cache, otherwise this would replay an old result.
+RUN apt-get update \
+  && apt-get upgrade -y --no-install-recommends \
+  && rm -rf /var/lib/apt/lists/*
 
 # Run as non-root user
 USER deno
@@ -20,6 +29,12 @@ RUN deno cache server.ts
 # US-EDGE001 — becomes a runtime failure in production instead of a failed
 # build. Dependencies are already cached above, so this needs no network.
 RUN deno check server.ts
+
+# The commit this image was built from, reported by /health so a deploy can tell
+# the new container from the old one. The name is Coolify's own build variable.
+# Last, because it changes on every build.
+ARG SOURCE_COMMIT=""
+ENV BUILD_COMMIT=$SOURCE_COMMIT
 
 EXPOSE 9000
 

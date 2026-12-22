@@ -1,4 +1,4 @@
-import { assertEquals } from "jsr:@std/assert@1";
+import { assertEquals } from "std/assert/mod.ts";
 import {
   ANTHROPIC_DEFAULT_MODEL,
   ANTHROPIC_LIGHTWEIGHT_MODEL,

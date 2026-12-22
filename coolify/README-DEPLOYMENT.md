@@ -80,7 +80,7 @@ ALTER DATABASE dailyok SET app.service_role_key = 'your-service-role-key';
    - `APNS_ENVIRONMENT` — `development` or `production`
    - `SUPABASE_NETWORK` — Docker network name from step 1
    - `SUBSCRIPTION_VERIFICATION_MODE` (optional): `log` (default) or `enforce`; the server does not start on anything else
-4. Deploy
+4. Deploy. Leave `SOURCE_COMMIT` undefined: Coolify fills it in, and the deploy workflow reads it from `/health` (see `docs/runbooks/edge-functions-image.md`)
 
 `SUBSCRIPTION_VERIFICATION_MODE` decides what happens to a purchase that arrives without a valid
 App Store signed transaction: `log` grants it as before and logs `Subscription request without a

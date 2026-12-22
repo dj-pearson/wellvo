@@ -9,6 +9,12 @@ on:
       - '.github/workflows/edge-functions-deploy.yml'
   workflow_dispatch:
 
+# One at a time: a run waits for its own commit, so a second deploy landing
+# halfway through would make the first look failed.
+concurrency:
+  group: edge-functions-deploy
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}/edge-functions
@@ -61,50 +67,76 @@ jobs:
           load: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          build-args: SOURCE_COMMIT=${{ github.sha }}
+          # A cached layer would skip the Debian updates in the Dockerfile.
+          no-cache: true
 
-      - name: Run Trivy vulnerability scan
+      # Two scans of the same image. The first lists every HIGH and CRITICAL
+      # finding, including those nobody has fixed yet, and never blocks on them.
+      # The second is the gate: it sees only findings that have a fix.
+      - name: Report all HIGH/CRITICAL vulnerabilities
         # Pinned to a commit: tags in that repo have been deleted and moved.
         # Check a new one with: git ls-remote --tags https://github.com/aquasecurity/trivy-action
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
           format: 'table'
+          exit-code: '0'
+          severity: 'HIGH,CRITICAL'
+          output: 'trivy-all.txt'
+
+      - name: Scan for fixable HIGH/CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          format: 'table'
           exit-code: '1'
           severity: 'HIGH,CRITICAL'
-          output: 'trivy-results.txt'
+          ignore-unfixed: 'true'
+          output: 'trivy-fixable.txt'
         continue-on-error: true
         id: trivy
+
+      - name: Show every finding, fixed or not
+        if: always()
+        run: |
+          if [ -s trivy-all.txt ]; then
+            cat trivy-all.txt
+            {
+              echo "### HIGH and CRITICAL findings in the image"
+              echo "The gate blocks only those with a fixed version. The rest are listed here and in the trivy-scan artifact."
+              echo '```'
+              grep -E '^Total:|^[^ ]+ \(.+\)$' trivy-all.txt || echo "No findings"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::There is no full Trivy report for this run"
+          fi
 
       - name: Upload Trivy scan results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: trivy-scan-${{ github.run_id }}
-          path: trivy-results.txt
+          path: |
+            trivy-all.txt
+            trivy-fixable.txt
           retention-days: 30
 
-      - name: Fail on HIGH/CRITICAL vulnerabilities
+      - name: Fail on fixable HIGH/CRITICAL vulnerabilities
         if: steps.trivy.outcome == 'failure'
         run: |
-          if [ -s trivy-results.txt ]; then
-            cat trivy-results.txt
-            echo "::error::HIGH or CRITICAL vulnerabilities in the image; it was not pushed"
+          if [ -s trivy-fixable.txt ]; then
+            cat trivy-fixable.txt
+            echo "::error::HIGH or CRITICAL vulnerabilities with a fix available; the image was not pushed. See docs/runbooks/edge-functions-image.md"
           else
             echo "::error::Trivy did not produce a report, so the image was not scanned; it was not pushed"
           fi
           exit 1
 
       - name: Push Docker image
-        uses: docker/build-push-action@v5
-        with:
-          context: edge-functions
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+        # The image that was scanned. A second build could differ from it.
+        run: docker push --all-tags "$REGISTRY/$IMAGE_NAME"
 
   deploy:
     needs: build-and-push
@@ -132,7 +164,9 @@ jobs:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
         run: scripts/deploy-edge-functions.sh trigger
 
-      - name: Verify deployment health
+      - name: Wait for the new commit to answer /health
+        env:
+          EXPECTED_COMMIT: ${{ github.sha }}
         run: scripts/deploy-edge-functions.sh verify
 
   notify-failure:

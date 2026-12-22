@@ -72,12 +72,10 @@ user_rows.csv
 # Deno lockfile. NOT committed, deliberately.
 #
 # `deno check` / `deno cache` write this automatically, and the format is
-# versioned: Deno 2.9 emits lockfile v5, while CI (edge-functions-check.yml) and
-# production (edge-functions/Dockerfile, denoland/deno:2.1.4) both pin 2.1.4,
-# which only reads v4. A v5 lock committed from a newer local Deno fails BOTH
-# with "Unsupported lockfile version '5'" — the typecheck gate and the image
-# build. That is exactly how it got here: a `git add -A` swept one in.
+# versioned. A lock written by a newer local Deno than the one pinned in
+# edge-functions/Dockerfile (which CI also uses) can fail both the typecheck
+# gate and the image build with "Unsupported lockfile version". That happened
+# once: a `git add -A` swept one in.
 #
-# Committing a lockfile is worth doing, but only after the pinned Deno version
-# is the same everywhere. Until then, not having one is the safe state.
+# Committing one is worth doing, as its own change, with the pinned version.
 edge-functions/deno.lock
