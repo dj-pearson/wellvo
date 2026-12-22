@@ -86,6 +86,7 @@ Deno.test("user-facing limits are unchanged", () => {
     "/invite-receiver": 5,
     "/on-demand-checkin": 10,
     "/redeem-code": 5,
+    "/preview-invite": 5,
     "/admin-blog-ai": 90,
     "/admin-blog": 60,
     "/admin-social": 30,

@@ -319,6 +319,8 @@ fun SettingsScreen(
                     }
                 }
 
+                net.dailyok.android.ui.screens.watchover.WatchOverSettings()
+
                 // Data Section
                 SettingsSectionCard(title = "Data") {
                     OutlinedButton(

@@ -216,18 +216,15 @@ fun DailyOKApp(
     val membershipResolved = membership is net.dailyok.android.viewmodels.Membership.None
     val membershipFailed = membership is net.dailyok.android.viewmodels.Membership.Failed
 
-    // An invite link is for someone with no family. Drop it once we know this
-    // user already has one, and on sign-out, so it can't be redeemed later for
-    // whoever signs in next. (A cold start from a link goes Loading ->
-    // Unauthenticated and keeps its token for the sign-in that follows.)
+    // Someone with a family is asked about the invite by WatchOverHost. Drop it on
+    // sign-out, so it can't be redeemed later for whoever signs in next. (A cold
+    // start from a link goes Loading -> Unauthenticated and keeps its token for the
+    // sign-in that follows.)
     var wasAuthenticated by androidx.compose.runtime.remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(authState, membership, deepLinkInviteToken) {
+    androidx.compose.runtime.LaunchedEffect(authState) {
         if (authState is AuthState.Authenticated) wasAuthenticated = true
         if (authState is AuthState.Unauthenticated && wasAuthenticated) {
             wasAuthenticated = false
-            onDeepLinkHandled()
-        }
-        if (membership is net.dailyok.android.viewmodels.Membership.Member && deepLinkInviteToken != null) {
             onDeepLinkHandled()
         }
     }
@@ -257,39 +254,48 @@ fun DailyOKApp(
     androidx.compose.runtime.CompositionLocalProvider(
         net.dailyok.android.ui.theme.LocalDailyOKHapticsEnabled provides hapticsEnabled
     ) {
-        Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
-            DailyOKNavHost(
-                navController = navController,
-                authState = authState,
-                userRole = userRole,
-                isOnboarding = setupChoice == net.dailyok.android.viewmodels.SetupChoice.OwnerSetup,
-                pendingInviteToken = deepLinkInviteToken,
-                showPairingCode = setupChoice == net.dailyok.android.viewmodels.SetupChoice.CodeEntry,
-                notificationContext = notificationContext,
-                onNotificationHandled = onNotificationHandled,
-                showReceiverOnboarding = showReceiverOnboarding,
-                membershipResolved = membershipResolved,
-                membershipFailed = membershipFailed,
-                onJoined = { role ->
-                    authViewModel.onJoined(role.toModelRole())
-                    onDeepLinkHandled()
-                },
-                onJoinCancelled = {
-                    authViewModel.onJoinCancelled()
-                    onDeepLinkHandled()
-                },
-                onChooseCodeEntry = authViewModel::chooseCodeEntry,
-                onChooseOwnerSetup = authViewModel::chooseOwnerSetup,
-                onBackToChoice = authViewModel::clearSetupChoice,
-                onJoinedResolveRole = {
-                    authViewModel.onJoinedResolveRole()
-                    onDeepLinkHandled()
-                },
-                onLeaveOwnerSetup = authViewModel::leaveOwnerSetup,
-                onRetryMembership = authViewModel::retryMembership,
-                onSignOut = authViewModel::signOut,
-                modifier = Modifier.padding(innerPadding)
-            )
+        net.dailyok.android.ui.screens.watchover.WatchOverHost(
+            authState = authState,
+            role = userRole,
+            hasNoFamily = membershipResolved,
+            inviteToken = deepLinkInviteToken,
+            onInviteHandled = onDeepLinkHandled,
+            notification = notificationContext,
+            onNotificationHandled = onNotificationHandled,
+            onJoined = authViewModel::retryMembership
+        ) {
+            Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
+                DailyOKNavHost(
+                    navController = navController,
+                    authState = authState,
+                    userRole = userRole,
+                    isOnboarding = setupChoice == net.dailyok.android.viewmodels.SetupChoice.OwnerSetup,
+                    pendingInviteToken = deepLinkInviteToken,
+                    showPairingCode = setupChoice == net.dailyok.android.viewmodels.SetupChoice.CodeEntry,
+                    showReceiverOnboarding = showReceiverOnboarding,
+                    membershipResolved = membershipResolved,
+                    membershipFailed = membershipFailed,
+                    onJoined = { role ->
+                        authViewModel.onJoined(role.toModelRole())
+                        onDeepLinkHandled()
+                    },
+                    onJoinCancelled = {
+                        authViewModel.onJoinCancelled()
+                        onDeepLinkHandled()
+                    },
+                    onChooseCodeEntry = authViewModel::chooseCodeEntry,
+                    onChooseOwnerSetup = authViewModel::chooseOwnerSetup,
+                    onBackToChoice = authViewModel::clearSetupChoice,
+                    onJoinedResolveRole = {
+                        authViewModel.onJoinedResolveRole()
+                        onDeepLinkHandled()
+                    },
+                    onLeaveOwnerSetup = authViewModel::leaveOwnerSetup,
+                    onRetryMembership = authViewModel::retryMembership,
+                    onSignOut = authViewModel::signOut,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
         }
     }
 }

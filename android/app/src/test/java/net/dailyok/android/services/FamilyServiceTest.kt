@@ -32,4 +32,27 @@ class FamilyServiceTest {
         // Nobody is listed as a receiver, which the dashboard shows as "none yet".
         assertTrue(service.getFamilyMembers("f1").none { it.role == UserRole.Receiver })
     }
+
+    /** The home screen and the family it shows must be the same one. */
+    @Test
+    fun `their own family comes first, then the one they check in to, then one they watch`() = runBlocking {
+        fun member(family: String, role: String) =
+            """{"id":"m-$family","family_id":"$family","user_id":"u","role":"$role","status":"active","joined_at":null}"""
+        fun family(id: String) = """{"id":"$id","name":"$id","owner_id":"o","subscription_tier":"free",
+            "subscription_status":"active","max_receivers":1,"max_viewers":0,"created_at":"2026-01-01T00:00:00Z"}"""
+        suspend fun opened(owns: Boolean, vararg memberships: String) = FakeBackend("u") { call ->
+            val query = call.request.url.parameters
+            when {
+                call.path.endsWith("/family_members") -> json(memberships.joinToString(",", "[", "]"))
+                query["owner_id"] != null -> json(if (owns) "[${family("own")}]" else "[]")
+                else -> json("[${family(query["id"]!!.removePrefix("eq."))}]")
+            }
+        }.let { FamilyService(it.client, ApiService(it.client)).getFamily("u")?.name }
+
+        // The one they watch was joined first.
+        assertEquals("own", opened(true, member("watched", "viewer")))
+        assertEquals("checks-in", opened(false, member("watched", "viewer"), member("checks-in", "receiver")))
+        assertEquals("watched", opened(false, member("watched", "viewer"), member("later", "viewer")))
+        assertEquals(null, opened(false))
+    }
 }

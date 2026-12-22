@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "../../shared/supabase.ts";
 import type { AuthResult } from "../../shared/auth.ts";
 import { isValidTimezone } from "../../shared/validation.ts";
-import { joinRefusal, limitReachedMessage, redeemInvite } from "../../shared/join-family.ts";
+import { checkInRefusal, joinRefusal, limitReachedMessage, redeemInvite } from "../../shared/join-family.ts";
 
 /**
  * Auto-join: matches an authenticated user's phone number to a pending invite.
@@ -104,8 +104,15 @@ async function tryMatchPhone(
 
   // One this app cannot take stays open for when it can. One to check in goes first:
   // apps look here only while the person has no family, so the other is not found again.
-  const invite = matching.find((inv: { role: string }) => inv.role === "receiver") ??
-    matching.find((inv: { role: string }) => !joinRefusal(inv.role, client));
+  const toCheckIn = matching.find((inv: { role: string }) => inv.role === "receiver");
+  const elsewhere = toCheckIn ? await checkInRefusal(toCheckIn, userId) : null;
+  if (elsewhere?.reason === "unavailable") return json(elsewhere, 503);
+  const invite = (elsewhere ? null : toCheckIn) ??
+    matching.find((inv: { role: string }) => inv.role !== "receiver" && !joinRefusal(inv.role, client));
+
+  if (!invite && elsewhere) {
+    return json({ matched: false, reason: elsewhere.reason, message: elsewhere.error });
+  }
 
   if (!invite && matching.length > 0) {
     const { error, reason } = joinRefusal(matching[0].role, client)!;

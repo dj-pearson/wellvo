@@ -76,6 +76,8 @@ struct ViewerSettingsView: View {
                     }
                 }
 
+                WatchOverSection()
+
                 Section("About") {
                     HStack {
                         Text("Version")

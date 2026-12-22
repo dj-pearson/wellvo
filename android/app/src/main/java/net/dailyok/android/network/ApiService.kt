@@ -340,6 +340,19 @@ class ApiService @Inject constructor(
         return json.decodeFromString<JoinResponse>(responseBody)
     }
 
+    /**
+     * What an invite is for, before anyone accepts it. Give the link's [token] or the
+     * [code]. A server without this route answers 404 and joins nobody.
+     */
+    suspend fun previewInvite(token: String? = null, code: String? = null): net.dailyok.android.data.models.InvitePreview {
+        val responseBody = invokeFunction("preview-invite", buildJsonObject {
+            token?.let { put("token", it) }
+            code?.let { put("code", it) }
+            put("accepts_viewer", true)
+        })
+        return json.decodeFromString(responseBody)
+    }
+
     suspend fun redeemCode(code: String): RedeemCodeResponse {
         val responseBody = invokeFunction("redeem-code", buildJsonObject {
             put("code", code)

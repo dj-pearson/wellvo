@@ -154,3 +154,59 @@ export function joinRefusal(
     reason: "update_required",
   };
 }
+
+const CHECK_FAILED = {
+  error: "We couldn't open this invite right now. Please try again in a moment.",
+  reason: "unavailable",
+};
+
+/**
+ * Why this person may not accept an invite to check in, or null when they may. A
+ * person has one check-in a day, for one family: the apps show one, and the scheduler
+ * would ask twice. Check before redeemInvite, so that the invite stays open.
+ *
+ * The invite's own family doesn't count: redeem_invite answers "already a member".
+ */
+export async function checkInRefusal(
+  invite: { role: string; family_id: string },
+  userId: string,
+): Promise<{ error: string; reason: string } | null> {
+  if (invite.role !== "receiver") return null;
+
+  const [receiving, solo] = await Promise.all([
+    supabaseAdmin
+      .from("family_members")
+      .select("family_id")
+      .eq("user_id", userId)
+      .eq("role", "receiver")
+      .eq("status", "active")
+      .neq("family_id", invite.family_id)
+      .limit(1),
+    supabaseAdmin
+      .from("families")
+      .select("id")
+      .eq("owner_id", userId)
+      .eq("mode", "solo")
+      .neq("id", invite.family_id)
+      .limit(1),
+  ]);
+  // No such column: 00065 has not run, so nobody is solo yet.
+  const soloError = solo.error && !["42703", "PGRST204"].includes(solo.error.code) ? solo.error : null;
+  if (receiving.error || soloError) {
+    logError("Could not tell whether this person checks in elsewhere", receiving.error ?? soloError, { userId });
+    return CHECK_FAILED;
+  }
+  if (receiving.data?.length) {
+    return {
+      error: "You already check in with another family on Daily OK, so you can't use this invite. That family can invite the person who sent it to get alerts about you.",
+      reason: "already_checks_in",
+    };
+  }
+  if (solo.data?.length) {
+    return {
+      error: "You already check in for yourself on Daily OK, so you can't use this invite. You can invite the person who sent it to get your alerts.",
+      reason: "already_checks_in",
+    };
+  }
+  return null;
+}

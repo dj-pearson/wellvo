@@ -930,6 +930,7 @@ curl https://functions.dailyok.net/health
 | `/app-store-notifications`   | POST   | Apple Signed | App Store Server Notifications V2 |
 | `/invite-receiver`           | POST   | User JWT     | Owner invites a receiver          |
 | `/family-viewers`            | POST   | User JWT     | Owner manages who gets alerts     |
+| `/preview-invite`            | POST   | User JWT     | What an invite is for, before accepting |
 | `/subscription-cancellation` | POST   | Service Role | Subscription lifecycle            |
 | `/health`                    | GET    | None         | Monitoring                        |
 | `/health/dispatch`           | GET    | None         | Dispatch probe (every 10 minutes) |

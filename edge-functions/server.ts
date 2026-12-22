@@ -63,6 +63,7 @@ import { handleReportLocation } from "./functions/report-location/index.ts";
 import { handleHeartbeat } from "./functions/heartbeat/index.ts";
 import { handleAutoJoin } from "./functions/auto-join/index.ts";
 import { handleRedeemCode } from "./functions/redeem-code/index.ts";
+import { handlePreviewInvite } from "./functions/preview-invite/index.ts";
 import { handleLinkAppleId } from "./functions/link-apple-id/index.ts";
 import { handleAdminMetrics } from "./functions/admin-metrics/index.ts";
 import { handleAdminUsers } from "./functions/admin-users/index.ts";
@@ -126,6 +127,7 @@ const routes: Record<string, FunctionHandler> = {
   "/heartbeat": handleHeartbeat,
   "/auto-join": handleAutoJoin,
   "/redeem-code": handleRedeemCode,
+  "/preview-invite": handlePreviewInvite,
   "/link-apple-id": handleLinkAppleId,
   "/admin-metrics": handleAdminMetrics,
   "/admin-users": handleAdminUsers,
