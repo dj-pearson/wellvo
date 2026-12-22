@@ -4,13 +4,23 @@ import { EMAIL_ENV, fakeEmail, quietly } from "../../shared/email_fixture.ts";
 
 // TOP-012. The email leg of a missed check-in, for people with no push and no SMS.
 
+const TWILIO = { TWILIO_ACCOUNT_SID: "test", TWILIO_AUTH_TOKEN: "test", TWILIO_FROM_NUMBER: "+15005550006" };
+
 type Row = Record<string, unknown>;
 
 /** `log` keeps notification_log between calls, as the outbox's retry would find it. */
-function step(n: number, mail: ReturnType<typeof fakeEmail>, log: Row[] = [], env: Record<string, string> = EMAIL_ENV) {
+function step(
+  n: number,
+  mail: ReturnType<typeof fakeEmail>,
+  log: Row[] = [],
+  env: Record<string, string> = EMAIL_ENV,
+  /** Turns texts on, and answers for Twilio. */
+  twilio?: () => Response,
+) {
   return quietly(async () => {
     const { result, calls } = await withFakeDb(
-      env,
+      // Always set: sms.ts reads it once, on import.
+      { ...env, ...TWILIO },
       (call) => {
         const answer = mail.db(call);
         if (answer) return answer;
@@ -24,9 +34,9 @@ function step(n: number, mail: ReturnType<typeof fakeEmail>, log: Row[] = [], en
         const rows: Record<string, unknown> = {
           checkin_requests: { status: "pending" },
           push_tokens: [],
-          users: { display_name: "Rae", phone: null },
+          users: { display_name: "Rae", phone: twilio ? "+15005550010" : null },
           family_members: query.get("role") === "eq.viewer" ? [{ user_id: "viewer-1" }, { user_id: "viewer-2" }] : { id: "m" },
-          receiver_settings: { sms_escalation_enabled: false },
+          receiver_settings: { sms_escalation_enabled: !!twilio },
         };
         return { status: 200, body: rows[target] ?? [] };
       },
@@ -48,7 +58,7 @@ function step(n: number, mail: ReturnType<typeof fakeEmail>, log: Row[] = [], en
         await res.body?.cancel();
         return res.status;
       },
-      mail.http,
+      (url, init) => url.host === "api.twilio.com" ? twilio!() : mail.http(url, init),
     );
     const viewersEarly = calls.some((c) => c.target === "checkin_requests" && c.method === "PATCH");
     return { status: result, viewersEarly, log };
@@ -56,12 +66,33 @@ function step(n: number, mail: ReturnType<typeof fakeEmail>, log: Row[] = [], en
 }
 const outcomes = (log: Row[]) => log.map((r) => [r.user_id, r.type, r.status, r.error_message]);
 
-Deno.test("an owner reached by email alone counts as reached", async () => {
+Deno.test("an owner reached by email alone is logged as told, and the viewers do not wait for it to be read", async () => {
   const mail = fakeEmail();
   const { status, viewersEarly, log } = await step(2, mail);
-  assertEquals([status, viewersEarly], [200, false]);
-  assertEquals(outcomes(log), [["owner", "owner_alert", "sent", "no active push tokens"]]);
+  assertEquals([status, viewersEarly], [200, true]);
+  assertEquals(outcomes(log), [["owner", "owner_alert", "sent", "by email only; no active push tokens"]]);
   assertEquals(mail.requests.map((r) => r.body.subject), ["Missed Check-In: Rae"]);
+});
+
+Deno.test("an accepted email does not stop the retry of a text that failed", async () => {
+  const mail = fakeEmail();
+  let texts = 0;
+  const first = await step(2, mail, [], EMAIL_ENV, () => Response.json({ message: "down" }, { status: 500 }));
+  assertEquals([first.status, first.viewersEarly, first.log[0].status], [503, true, "sent"]);
+
+  const second = await step(2, mail, first.log, EMAIL_ENV, () => {
+    texts++;
+    return Response.json({ sid: "x" }, { status: 201 });
+  });
+  assertEquals([second.status, second.viewersEarly, texts], [200, false, 1]);
+  assertEquals(outcomes(second.log), [["owner", "owner_alert", "sent", "no active push tokens"]]);
+  assertEquals(mail.requests.length, 1, "the email is not repeated");
+
+  const third = await step(2, mail, second.log, EMAIL_ENV, () => {
+    texts++;
+    return Response.json({ sid: "x" }, { status: 201 });
+  });
+  assertEquals([third.status, texts], [200, 1], "nor is a text that arrived");
 });
 
 Deno.test("an email the provider did not take brings the viewers forward and is retried once it can", async () => {

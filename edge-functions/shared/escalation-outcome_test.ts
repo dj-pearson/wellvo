@@ -10,7 +10,7 @@ const row = (user_id: string, type: string, status: string): PriorRow => ({ id: 
 
 Deno.test("the first attempt sends to everyone and updates no row", () => {
   const plan = planResend([viewer(1), viewer(2)], []);
-  assertEquals(plan, { toSend: [viewer(1), viewer(2)], alreadyReached: 0, existingRowIds: new Map() });
+  assertEquals(plan, { toSend: [viewer(1), viewer(2)], alreadyReached: 0, existingRowIds: new Map(), alreadyEmailed: new Set() });
 });
 
 Deno.test("a resend goes only to people not reached, and reuses their row", () => {
@@ -22,6 +22,16 @@ Deno.test("a resend goes only to people not reached, and reuses their row", () =
   assertEquals(plan.toSend, [viewer(2)]);
   assertEquals(plan.alreadyReached, 2);
   assertEquals(plan.existingRowIds, new Map([["viewer-2", "viewer-2-row"]]));
+});
+
+Deno.test("someone told by email alone is tried again on their phone, not by email", () => {
+  const emailed = { ...row("owner", "owner_alert", "sent"), error_message: "by email only; push failed" };
+  const plan = planResend([OWNER], [emailed]);
+  assertEquals([plan.toSend, plan.alreadyReached, [...plan.alreadyEmailed]], [[OWNER], 0, ["owner"]]);
+  assertEquals(plan.existingRowIds.get("owner"), "owner-row");
+  assertEquals(ownerWasReached([emailed]), true);
+  // The phone has confirmed it since.
+  assertEquals(planResend([OWNER], [{ ...emailed, status: "delivered" }]).alreadyReached, 1);
 });
 
 Deno.test("another kind of alert to the same person does not count", () => {
@@ -59,6 +69,13 @@ Deno.test("step 2: an owner nobody reached brings the viewers forward, resent or
   assertEquals(decideStep(step({ unreachedRetryable: true })), { ...nothing, resend: true, bringForwardViewers: true });
   assertEquals(decideStep(step({ settingsFailed: true })), { ...nothing, resend: true, bringForwardViewers: true });
   assertEquals(decideStep(step({ reached: 1, settingsFailed: true })), nothing);
+});
+
+Deno.test("an email alone moves nothing slower, and is not nobody", () => {
+  const emailed = { reached: 1, emailedOnly: 1 };
+  assertEquals(decideStep(step(emailed)), { ...nothing, bringForwardViewers: true });
+  assertEquals(decideStep(step({ ...emailed, unreachedRetryable: true })), { ...nothing, resend: true, bringForwardViewers: true });
+  assertEquals(decideStep(step({ ...emailed, role: "viewer" })), nothing);
 });
 
 Deno.test("step 3: nobody reached is reported only when the owner was not either", () => {

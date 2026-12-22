@@ -34,6 +34,8 @@ export async function deliverAlert(options: {
   checkinRequestId?: string | null;
   /** Rows an earlier attempt left, by user id: updated instead of adding another. */
   existingRowIds?: Map<string, string>;
+  /** Users whose email an earlier attempt sent: counts as sent, not sent again. */
+  alreadyEmailed?: ReadonlySet<string>;
   /** The caller decides whether reaching nobody is an error. */
   callerReportsFailure?: boolean;
   path: string;
@@ -70,6 +72,7 @@ export async function deliverAlert(options: {
       return { success: sms.success, reason: sms.error, final: sms.final };
     },
     sendEmail(recipient) {
+      if (options.alreadyEmailed?.has(recipient.userId)) return Promise.resolve({ success: true });
       const { email } = messageFor(recipient);
       return email ? sendAlertEmail(recipient, email) : Promise.resolve(null);
     },

@@ -180,7 +180,7 @@ Deno.test("an accepted email reaches someone, and is told apart from a phone", a
   const accepted = { sendEmail: () => Promise.resolve({ success: true }) };
   const alone = await fanOutAlert([OWNER], harness({ ...pushOff, ...accepted }).deps, { sms: false });
   assertEquals([alone.reached, alone.emailedOnly], [1, 1]);
-  assertEquals([alone.rows[0].status, alone.rows[0].error_message], ["sent", "no active push tokens"]);
+  assertEquals([alone.rows[0].status, alone.rows[0].error_message], ["sent", "by email only; no active push tokens"]);
 
   const both = await fanOutAlert([OWNER], harness(accepted).deps, { sms: false });
   assertEquals([both.reached, both.emailedOnly, both.rows[0].error_message], [1, 0, null]);

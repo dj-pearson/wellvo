@@ -56,7 +56,7 @@ const EMAIL_ALONE = {
   status: 503,
   alerted: false,
   closed: false,
-  row: ["sent", "no active push tokens; SMS: no phone number on file"],
+  row: ["sent", "by email only; no active push tokens; SMS: no phone number on file"],
 };
 
 Deno.test("email alone: the family is emailed once, and the receiver is still told to call", async () => {

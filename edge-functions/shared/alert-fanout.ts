@@ -65,7 +65,7 @@ export interface FanOutResult {
    * being nothing to try (no push token, no phone number).
    */
   retryable: boolean;
-  /** Same, counting only the people no channel reached. */
+  /** Same, counting only the people not reached on their phone. */
   unreachedRetryable: boolean;
   /** A text was refused for good. Not retryable, but not "nothing to try" either. */
   smsRefused: boolean;
@@ -91,6 +91,13 @@ export interface ChannelFailure {
 export const SEND_TIMEOUT_MS = 10_000;
 
 const MAX_ERROR_LENGTH = 500;
+
+/**
+ * Starts the error_message of a "sent" row when only the email was accepted.
+ * planResend reads it: an inbox can go unread for hours, so the phone is still
+ * worth another try.
+ */
+export const EMAIL_ONLY = "by email only";
 
 /** Owner first, then each viewer once. Never the person the alert is about. */
 export function selectAlertRecipients(
@@ -285,11 +292,15 @@ export async function fanOutAlert(
     ]);
     const email = await emailing;
     const channels = email === undefined ? direct : [...direct, email];
-    if (email === null && !direct.includes(null)) emailedOnly++;
+    const onPhone = direct.includes(null);
     const row = buildAlertLogRow(r, channels, options.checkinRequestId ?? null);
+    if (email === null && !onPhone) {
+      emailedOnly++;
+      row.error_message = `${EMAIL_ONLY}; ${row.error_message}`.slice(0, MAX_ERROR_LENGTH);
+    }
     if (channels.some((c) => c?.retryable)) {
       retryable = true;
-      if (row.status === "failed") unreachedRetryable = true;
+      if (!onPhone) unreachedRetryable = true;
     }
     if (channels.some((c) => c?.smsRefused)) smsRefused = true;
     if (channels.some((c) => c?.emailRefused)) emailRefused = true;
