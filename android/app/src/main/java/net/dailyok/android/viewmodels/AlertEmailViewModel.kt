@@ -42,6 +42,8 @@ class AlertEmailViewModel @Inject constructor(private val service: AlertEmailSer
     private var saveCount = 0
 
     fun load() {
+        // It could read the choice from before the save, and put the switch back.
+        if ((_state.value as? AlertEmailState.Ready)?.isSaving == true) return
         viewModelScope.launch {
             val savesBefore = saveCount
             try {
@@ -53,7 +55,9 @@ class AlertEmailViewModel @Inject constructor(private val service: AlertEmailSer
                         AlertEmailState.Ready(
                             isOn = it.isOn,
                             address = it.address,
-                            saveFailed = (_state.value as? AlertEmailState.Ready)?.saveFailed == true
+                            // Not once the server turns out to have the change after all.
+                            saveFailed = (_state.value as? AlertEmailState.Ready)
+                                ?.let { shown -> shown.saveFailed && shown.isOn == it.isOn } == true
                         )
                     }
                     ?: AlertEmailState.Unavailable

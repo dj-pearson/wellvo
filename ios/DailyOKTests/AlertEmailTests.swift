@@ -9,6 +9,8 @@ final class AlertEmailTests: XCTestCase {
         var loadError: Error?
         var saveError: Error?
         var saved: [Bool] = []
+        /// Runs while a save is on its way, before the server has it.
+        var duringSave: (@MainActor () async -> Void)?
 
         init(_ stored: AlertEmailSettings?) { self.stored = stored }
 
@@ -19,6 +21,7 @@ final class AlertEmailTests: XCTestCase {
                     return self.stored
                 },
                 save: { isOn in
+                    await self.duringSave?()
                     if let error = self.saveError { throw error }
                     self.saved.append(isOn)
                     self.stored?.isOn = isOn
@@ -64,6 +67,30 @@ final class AlertEmailTests: XCTestCase {
             XCTAssertEqual(viewModel.errorMessage?.contains(wasOn ? "still on" : "still off"), true)
             XCTAssertTrue(viewModel.canChange, "Can be tried again")
         }
+    }
+
+    func testComingBackToTheAppDuringASaveDoesNotUndoIt() async {
+        let server = FakeServer(AlertEmailSettings(isOn: false, address: "ann@example.com"))
+        let viewModel = await loaded(server)
+        server.duringSave = { await viewModel.load() }
+        await viewModel.setOn(true)?.value
+        XCTAssertEqual(server.saved, [true])
+        XCTAssertTrue(viewModel.isOn)
+    }
+
+    func testTheMessageAboutAFailedSaveGoesOnceTheServerTurnsOutToHaveIt() async {
+        let server = FakeServer(AlertEmailSettings(isOn: false, address: "ann@example.com"))
+        let viewModel = await loaded(server)
+        server.saveError = offline
+        await viewModel.setOn(true)?.value
+        await viewModel.load()
+        XCTAssertNotNil(viewModel.errorMessage, "Still off, so it still applies")
+
+        // The save arrived after all; only its answer was lost.
+        server.stored?.isOn = true
+        await viewModel.load()
+        XCTAssertTrue(viewModel.isOn)
+        XCTAssertNil(viewModel.errorMessage)
     }
 
     func testNoConfirmedAddressIsSaidAndCannotBeTurnedOn() async {

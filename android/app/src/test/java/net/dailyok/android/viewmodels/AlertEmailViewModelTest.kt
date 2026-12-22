@@ -1,8 +1,12 @@
 package net.dailyok.android.viewmodels
 
+import androidx.lifecycle.viewModelScope
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.request.HttpResponseData
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -30,7 +34,13 @@ class AlertEmailViewModelTest {
     private var saveStatus = 201
     private var account = """"email":"ann@example.com","email_confirmed_at":"2026-01-01T00:00:00Z""""
 
-    private val backend = FakeBackend("owner-1") { call -> answer(call) }
+    /** The server answers a save once this is done. */
+    private var saveAnswered = CompletableDeferred(Unit)
+
+    private val backend = FakeBackend("owner-1") { call ->
+        if (call.method == "POST") saveAnswered.await()
+        answer(call)
+    }
 
     private fun MockRequestHandleScope.answer(call: FakeBackend.Call): HttpResponseData = when {
         call.path.endsWith("/user") -> json("""{"id":"owner-1","aud":"authenticated",$account}""")
@@ -52,6 +62,14 @@ class AlertEmailViewModelTest {
         viewModel.setOn(isOn)
         assertEquals("Moves at once", isOn, (viewModel.state.value as AlertEmailState.Ready).isOn)
         return await { it is AlertEmailState.Ready && !it.isSaving }
+    }
+
+    /** Loads and waits until that load is over, whatever it did. */
+    private suspend fun reload() {
+        val scope = viewModel.viewModelScope.coroutineContext.job
+        val running = scope.children.toSet()
+        viewModel.load()
+        withTimeout(10_000) { (scope.children.toSet() - running).joinAll() }
     }
 
     private fun saves() = backend.calls.filter { it.method == "POST" }
@@ -88,6 +106,37 @@ class AlertEmailViewModelTest {
         assertEquals(AlertEmailState.Ready(isOn = false, address = "ann@example.com", saveFailed = true), set(true))
         saveStatus = 201
         assertEquals(AlertEmailState.Ready(isOn = true, address = "ann@example.com"), set(true))
+    }
+
+    @Test
+    fun `coming back to the app during a save does not undo it`() = runBlocking {
+        load()
+        saveAnswered = CompletableDeferred()
+        viewModel.setOn(true)
+        reload()
+        assertEquals(
+            AlertEmailState.Ready(isOn = true, address = "ann@example.com", isSaving = true),
+            viewModel.state.value
+        )
+        saveAnswered.complete(Unit)
+        assertEquals(
+            AlertEmailState.Ready(isOn = true, address = "ann@example.com"),
+            await { it is AlertEmailState.Ready && !it.isSaving }
+        )
+    }
+
+    @Test
+    fun `the message about a failed save goes once the server turns out to have it`() = runBlocking {
+        load()
+        saveStatus = 500
+        set(true)
+        reload()
+        assertEquals(AlertEmailState.Ready(isOn = false, address = "ann@example.com", saveFailed = true), viewModel.state.value)
+
+        // The save arrived after all; only its answer was lost.
+        row = """[{"safety_alerts":true}]"""
+        reload()
+        assertEquals(AlertEmailState.Ready(isOn = true, address = "ann@example.com"), viewModel.state.value)
     }
 
     @Test

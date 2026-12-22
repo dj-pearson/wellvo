@@ -52,6 +52,8 @@ final class AlertEmailViewModel: ObservableObject {
     }
 
     func load() async {
+        // It could read the choice from before the save, and put the switch back.
+        guard !isSaving else { return }
         let savesBefore = saveCount
         do {
             let settings = try await dependencies.load()
@@ -61,6 +63,8 @@ final class AlertEmailViewModel: ObservableObject {
                 phase = .unavailable
                 return
             }
+            // The server has the change that seemed to fail after all.
+            if settings.isOn != isOn { errorMessage = nil }
             isOn = settings.isOn
             address = settings.address
             phase = .ready
