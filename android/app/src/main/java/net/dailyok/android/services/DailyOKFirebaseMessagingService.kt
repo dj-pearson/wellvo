@@ -39,6 +39,7 @@ class DailyOKFirebaseMessagingService : FirebaseMessagingService() {
         const val ACTION_CHECKIN_CALL_ME = "net.dailyok.android.ACTION_CHECKIN_CALL_ME"
         const val ACTION_CALL_NOW = "net.dailyok.android.ACTION_CALL_NOW"
         const val EXTRA_REQUEST_ID = "extra_request_id"
+        const val EXTRA_SLOT_KEY = "slot_key"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
         const val EXTRA_RECEIVER_ID = "extra_receiver_id"
     }
@@ -104,6 +105,9 @@ class DailyOKFirebaseMessagingService : FirebaseMessagingService() {
 
     private fun handleCheckInRequest(data: Map<String, String>) {
         val requestId = data["request_id"] ?: return
+        // Only present on a day with several windows; null falls back to the
+        // slot on the request itself, which the server looks up.
+        val slotKey = data["slot_key"]
         val title = data["title"] ?: "Check-in Time"
         val body = data["body"] ?: "Are you OK? Tap to respond."
         val notificationId = requestId.hashCode()
@@ -111,6 +115,7 @@ class DailyOKFirebaseMessagingService : FirebaseMessagingService() {
         val okIntent = Intent(this, CheckInNotificationReceiver::class.java).apply {
             action = ACTION_CHECKIN_OK
             putExtra(EXTRA_REQUEST_ID, requestId)
+            putExtra(EXTRA_SLOT_KEY, slotKey)
             putExtra(EXTRA_NOTIFICATION_ID, notificationId)
         }
         val okPendingIntent = PendingIntent.getBroadcast(
@@ -121,6 +126,7 @@ class DailyOKFirebaseMessagingService : FirebaseMessagingService() {
         val helpIntent = Intent(this, CheckInNotificationReceiver::class.java).apply {
             action = ACTION_CHECKIN_NEED_HELP
             putExtra(EXTRA_REQUEST_ID, requestId)
+            putExtra(EXTRA_SLOT_KEY, slotKey)
             putExtra(EXTRA_NOTIFICATION_ID, notificationId)
         }
         val helpPendingIntent = PendingIntent.getBroadcast(
@@ -131,6 +137,7 @@ class DailyOKFirebaseMessagingService : FirebaseMessagingService() {
         val callMeIntent = Intent(this, CheckInNotificationReceiver::class.java).apply {
             action = ACTION_CHECKIN_CALL_ME
             putExtra(EXTRA_REQUEST_ID, requestId)
+            putExtra(EXTRA_SLOT_KEY, slotKey)
             putExtra(EXTRA_NOTIFICATION_ID, notificationId)
         }
         val callMePendingIntent = PendingIntent.getBroadcast(

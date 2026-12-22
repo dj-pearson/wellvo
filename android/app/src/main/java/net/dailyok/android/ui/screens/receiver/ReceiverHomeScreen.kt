@@ -114,7 +114,7 @@ fun ReceiverHomeScreen(
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             }
             // Only celebrate on confirmed online success (not offline-queued, no error)
-            if (state.errorMessage == null && !isOffline) {
+            if (state.errorMessage == null && !isOffline && !state.checkInSavedOffline) {
                 showCelebration = true
             }
         }
@@ -211,6 +211,7 @@ fun ReceiverHomeScreen(
             }
             state.hasCheckedInToday -> {
                 CheckedInState(
+                    savedOffline = state.checkInSavedOffline,
                     checkInTime = state.lastCheckIn?.checkedInAt?.let { formatCheckInTime(it) },
                     mood = state.lastCheckIn?.mood,
                     showMoodSelector = state.showMoodSelector,
@@ -445,6 +446,7 @@ private fun CheckInButton(
 
 @Composable
 private fun CheckedInState(
+    savedOffline: Boolean,
     checkInTime: String?,
     mood: Mood?,
     showMoodSelector: Boolean,
@@ -505,7 +507,10 @@ private fun CheckedInState(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = stringResource(R.string.receiver_checked_in_today),
+                    text = stringResource(
+                        if (savedOffline) R.string.receiver_saved_offline else R.string.receiver_checked_in_today
+                    ),
+                    textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )

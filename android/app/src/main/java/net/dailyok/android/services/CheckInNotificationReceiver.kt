@@ -62,6 +62,18 @@ class CheckInNotificationReceiver : BroadcastReceiver() {
     }
 
     private fun handleCheckInAction(context: Context, intent: Intent) {
+        val pendingResult = goAsync()
+        receiverScope.launch {
+            try {
+                respond(context, intent)
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    /** Send the answer behind a notification button. */
+    internal suspend fun respond(context: Context, intent: Intent) {
         val requestId = intent.getStringExtra(DailyOKFirebaseMessagingService.EXTRA_REQUEST_ID)
         if (requestId == null) {
             Log.e(TAG, "No request ID in check-in action")
@@ -85,27 +97,23 @@ class CheckInNotificationReceiver : BroadcastReceiver() {
         val batteryLevel = CheckInService.getBatteryLevel(context)
         val location = getLastKnownLocation(context)
 
-        val pendingResult = goAsync()
-        receiverScope.launch {
-            try {
-                checkInService.respondToCheckIn(
-                    requestId = requestId,
-                    source = source,
-                    responseType = responseType,
-                    latitude = location?.first,
-                    longitude = location?.second,
-                    locationAccuracy = location?.third,
-                    batteryLevel = batteryLevel
-                )
-                Log.d(TAG, "Check-in response sent successfully")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to send check-in response", e)
-                // The prompt was already dismissed. Say it didn't send, or the
-                // receiver believes their family was told.
-                showSendFailed(context, urgent = responseType != "ok")
-            } finally {
-                pendingResult.finish()
-            }
+        try {
+            checkInService.respondToCheckIn(
+                requestId = requestId,
+                source = source,
+                responseType = responseType,
+                latitude = location?.first,
+                longitude = location?.second,
+                locationAccuracy = location?.third,
+                batteryLevel = batteryLevel,
+                slotKey = intent.getStringExtra(DailyOKFirebaseMessagingService.EXTRA_SLOT_KEY)
+            )
+            Log.d(TAG, "Check-in response sent successfully")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to send check-in response", e)
+            // The prompt was already dismissed. Say it didn't send, or the
+            // receiver believes their family was told.
+            showSendFailed(context, urgent = responseType != "ok")
         }
     }
 

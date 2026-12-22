@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.postgrest
 import net.dailyok.android.data.models.CheckIn
 import net.dailyok.android.network.ApiService
@@ -25,6 +26,12 @@ class CheckInService @Inject constructor(
     private val supabase: SupabaseClient,
     private val apiService: ApiService
 ) {
+    /** The signed-in user, loading the stored session first when running in the background. */
+    suspend fun currentUserId(): String? {
+        apiService.ensureSession()
+        return supabase.auth.currentUserOrNull()?.id
+    }
+
     suspend fun checkIn(
         familyId: String,
         receiverId: String,
@@ -35,7 +42,8 @@ class CheckInService @Inject constructor(
         longitude: Double? = null,
         locationAccuracy: Double? = null,
         kidResponseType: String? = null,
-        occurredAt: String? = null
+        occurredAt: String? = null,
+        slotKey: String? = null
     ): String {
         try {
             // Pass both the request id (if responding to a scheduled/on-demand
@@ -53,7 +61,8 @@ class CheckInService @Inject constructor(
                     longitude = longitude,
                     locationAccuracyMeters = locationAccuracy,
                     kidResponseType = kidResponseType,
-                    occurredAt = occurredAt
+                    occurredAt = occurredAt,
+                    slotKey = slotKey
                 )
             )
         } catch (e: DailyOKError) {
@@ -70,7 +79,8 @@ class CheckInService @Inject constructor(
         latitude: Double? = null,
         longitude: Double? = null,
         locationAccuracy: Double? = null,
-        batteryLevel: Double? = null
+        batteryLevel: Double? = null,
+        slotKey: String? = null
     ): String {
         try {
             return apiService.processCheckinResponse(
@@ -81,7 +91,8 @@ class CheckInService @Inject constructor(
                     longitude = longitude,
                     locationAccuracyMeters = locationAccuracy,
                     responseType = responseType,
-                    batteryLevel = batteryLevel
+                    batteryLevel = batteryLevel,
+                    slotKey = slotKey
                 )
             )
         } catch (e: DailyOKError) {
@@ -137,6 +148,10 @@ class CheckInService @Inject constructor(
                     filter { eq("family_id", familyId) }
                     filter { gte("checked_in_at", startISO) }
                     filter { lt("checked_in_at", endISO) }
+                    // A day can hold a row per window; the newest is the one
+                    // just made, which mood and place labels are written to.
+                    order("checked_in_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                    limit(1)
                 }
                 .decodeSingleOrNull<CheckIn>()
 

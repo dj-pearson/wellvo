@@ -139,6 +139,7 @@
     <string name="receiver_next_checkin">Next check-in at</string>
     <string name="receiver_all_set">You\'re all set!</string>
     <string name="receiver_checked_in_today">Checked in today</string>
+    <string name="receiver_saved_offline">Saved on this phone. It will be sent as soon as you\'re back online.</string>
     <string name="receiver_retry">Retry</string>
 
     <!-- Mood Selector -->

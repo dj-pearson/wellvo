@@ -27,12 +27,15 @@ import net.dailyok.android.network.DailyOKError
 import net.dailyok.android.services.AnalyticsService
 import net.dailyok.android.services.CheckInService
 import net.dailyok.android.services.OfflineCheckInService
+import net.dailyok.android.util.CheckInSlots
 import androidx.compose.runtime.Immutable
 import javax.inject.Inject
 
 @Immutable
 data class ReceiverUiState(
     val hasCheckedInToday: Boolean = false,
+    /** Today's check-in is only on this phone; the family has not been told. */
+    val checkInSavedOffline: Boolean = false,
     val isCheckingIn: Boolean = false,
     val lastCheckIn: CheckIn? = null,
     val errorMessage: String? = null,
@@ -67,8 +70,18 @@ class ReceiverViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(ReceiverUiState())
     val uiState: StateFlow<ReceiverUiState> = _uiState.asStateFlow()
 
+    /** Null until loaded; decides which window an "I'm OK" answers. */
+    private var settings: ReceiverSettings? = null
+
     init {
         loadReceiverState()
+        viewModelScope.launch {
+            // The queue emptied while the screen said "saved on this phone":
+            // show what the server has.
+            pendingOfflineCount.collect { count ->
+                if (count == 0 && _uiState.value.checkInSavedOffline) loadReceiverState()
+            }
+        }
     }
 
     private fun loadReceiverState() {
@@ -99,6 +112,16 @@ class ReceiverViewModel @Inject constructor(
                     }
                     .decodeSingleOrNull<ReceiverSettings>()
 
+                this@ReceiverViewModel.settings = settings
+
+                // Anything still queued goes first, so the status below includes it.
+                try {
+                    offlineCheckInService.syncPendingCheckIns()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
+
                 // "Today" is the receiver's local day, not the device's, so a
                 // user who travelled to a different timezone (or mistakenly
                 // has a device TZ that disagrees with their profile) still
@@ -112,6 +135,14 @@ class ReceiverViewModel @Inject constructor(
                     "ReceiverViewModel",
                     "loadReceiverState: tz=${settings?.timezone} todayCheckIn=${todayCheckIn?.checkedInAt}"
                 )
+
+                val savedOffline = todayCheckIn == null && try {
+                    offlineCheckInService.hasQueuedToday(member.familyId, userId)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
 
                 val pendingRequest = if (todayCheckIn == null) {
                     checkInService.getTodayPendingRequest(userId, member.familyId)
@@ -132,7 +163,8 @@ class ReceiverViewModel @Inject constructor(
                     isLoading = false,
                     familyId = member.familyId,
                     receiverId = userId,
-                    hasCheckedInToday = todayCheckIn != null,
+                    hasCheckedInToday = todayCheckIn != null || savedOffline,
+                    checkInSavedOffline = savedOffline,
                     lastCheckIn = todayCheckIn,
                     pendingRequestId = pendingRequest?.id,
                     nextCheckInTime = computeNextCheckInTime(settings),
@@ -162,23 +194,43 @@ class ReceiverViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isCheckingIn = true, errorMessage = null)
             try {
-                checkInService.checkIn(
+                val sent = offlineCheckInService.performCheckIn(
                     familyId = familyId,
                     receiverId = receiverId,
                     requestId = requestId,
                     mood = state.selectedMood?.name?.lowercase(),
-                    source = "app"
+                    source = "app",
+                    slotKey = currentSlotKey()
                 )
 
                 analyticsService.track(AnalyticsService.CHECK_IN_COMPLETED)
-                val updatedCheckIn = checkInService.todayCheckInStatus(receiverId, familyId)
+                if (!sent) {
+                    _uiState.value = _uiState.value.copy(
+                        isCheckingIn = false,
+                        hasCheckedInToday = true,
+                        checkInSavedOffline = true,
+                        lastCheckIn = null,
+                        showMoodSelector = false
+                    )
+                    return@launch
+                }
+
+                // The check-in is recorded. Failing to read it back must not
+                // tell the receiver it wasn't.
+                val updatedCheckIn = try {
+                    checkInService.todayCheckInStatus(receiverId, familyId, settings?.timezone)
+                } catch (_: DailyOKError) {
+                    null
+                }
 
                 _uiState.value = _uiState.value.copy(
                     isCheckingIn = false,
                     hasCheckedInToday = true,
+                    checkInSavedOffline = false,
                     lastCheckIn = updatedCheckIn,
                     pendingRequestId = null,
-                    showMoodSelector = true
+                    // Mood is written onto the row, so there has to be one.
+                    showMoodSelector = updatedCheckIn != null
                 )
             } catch (e: DailyOKError) {
                 _uiState.value = _uiState.value.copy(
@@ -192,6 +244,17 @@ class ReceiverViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    /** In the schedule's zone, because that is where the server's window times are. */
+    private fun currentSlotKey(): String? {
+        val settings = settings ?: return null
+        val zone = try {
+            ZoneId.of(settings.timezone)
+        } catch (_: Exception) {
+            ZoneId.systemDefault()
+        }
+        return CheckInSlots.currentSlotKey(settings, java.time.ZonedDateTime.now(zone))
     }
 
     fun selectMood(mood: Mood) {
@@ -349,16 +412,13 @@ class ReceiverViewModel @Inject constructor(
                 for (daysAhead in 0..7) {
                     val checkDate = today.plusDays(daysAhead.toLong())
                     val dayKey = checkDate.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH).lowercase().take(3)
-                    val dayTime = schedule.timeForDay(dayKey)
-                    if (dayTime != null) {
-                        val time = parseTime(dayTime)
-                        if (daysAhead == 0 && time != null && now.toLocalTime().isBefore(time)) {
-                            return formatTimeDisplay(time) + " today"
-                        } else if (daysAhead > 0 && time != null) {
-                            val dayName = checkDate.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-                            return formatTimeDisplay(time) + " $dayName"
-                        }
-                    }
+                    val time = schedule.timesForDay(dayKey)
+                        .mapNotNull(::parseTime)
+                        .firstOrNull { daysAhead > 0 || now.toLocalTime().isBefore(it) }
+                        ?: continue
+                    if (daysAhead == 0) return formatTimeDisplay(time) + " today"
+                    val dayName = checkDate.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+                    return formatTimeDisplay(time) + " $dayName"
                 }
                 formatTimeDisplay(parseTime(settings.checkinTime) ?: LocalTime.of(9, 0))
             }
@@ -367,7 +427,7 @@ class ReceiverViewModel @Inject constructor(
 
     private fun parseTime(time: String): LocalTime? {
         val parts = time.split(":")
-        if (parts.size != 2) return null
+        if (parts.size !in 2..3) return null
         val hour = parts[0].toIntOrNull() ?: return null
         val minute = parts[1].toIntOrNull() ?: return null
         return LocalTime.of(hour, minute)
