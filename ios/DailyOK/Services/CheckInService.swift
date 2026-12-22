@@ -159,6 +159,60 @@ actor CheckInService {
         }
     }
 
+    /// How long the receiver waits for an urgent request before being told it is
+    /// not confirmed. Calling stays available the whole time.
+    static let urgentSendBudget: TimeInterval = 30
+
+    /// Send "I need help" / "Call me" now. Never queued: the caller must say so
+    /// when it does not get through. Unlike `checkIn`, a session that cannot be
+    /// refreshed for lack of signal is reported as a connection problem.
+    func sendUrgentResponse(
+        familyId: UUID,
+        responseType: CheckInResponseType,
+        slotKey: String?,
+        maxAttempts: Int
+    ) async throws -> UrgentSendResult {
+        let deadline = Date().addingTimeInterval(Self.urgentSendBudget)
+        let receiverId: UUID
+        do {
+            receiverId = try await NetworkRetry.withDeadline(deadline) {
+                try await SupabaseService.shared.client.auth.session.user.id
+            }
+        } catch where OfflineCheckInService.isConnectivityError(error) {
+            throw error
+        } catch {
+            throw CheckInError.notAuthenticated
+        }
+
+        let body = Self.makeCheckInBody(
+            receiverId: receiverId,
+            familyId: familyId,
+            mood: nil,
+            source: .app,
+            responseType: responseType,
+            location: nil,
+            batteryLevel: nil,
+            locationLabel: nil,
+            kidResponseType: nil,
+            slotKey: slotKey
+        )
+        return try await NetworkRetry.withDeadline(deadline) {
+            try await CheckInService.postUrgent(body: body, maxAttempts: maxAttempts)
+        }
+    }
+
+    /// The server folds a repeat into the first alert once that one has reached
+    /// someone, so retrying is safe.
+    static func postUrgent(body: [String: JSONValue], maxAttempts: Int) async throws -> UrgentSendResult {
+        try await NetworkRetry.execute(maxAttempts: maxAttempts) {
+            let result: UrgentSendResult = try await EdgeFunctionsClient.invoke(
+                "process-checkin-response",
+                json: body
+            )
+            return result
+        }
+    }
+
     /// Owner "stand down" — stop the escalation chain for a receiver's pending
     /// request(s) after reaching them another way (call, in person).
     func cancelEscalation(receiverId: UUID, familyId: UUID) async throws {

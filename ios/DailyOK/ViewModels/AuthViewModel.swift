@@ -56,6 +56,7 @@ final class AuthViewModel: ObservableObject {
                 CachedProfileStore.save(currentUser)
             } else if let oldValue {
                 CachedProfileStore.remove(for: oldValue.id)
+                UrgentContactStore.remove(for: oldValue.id)
             }
         }
     }

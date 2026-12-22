@@ -21,6 +21,7 @@
 		B1B00006 /* DailyOKAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00006; };
 		B1B00200 /* CareNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00200; };
 		B1B00007 /* DailyOKError.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00007; };
+		B1B00020 /* UrgentRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B00020; };
 		/* Services */
 		B1C00001 /* AnalyticsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C00001; };
 		B1C00002 /* AuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C00002; };
@@ -64,6 +65,7 @@
 		/* Views/Receiver */
 		B1F0000B /* ReceiverHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F0000B; };
 		B1F00203 /* HealthSharingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00203; };
+		B1F00204 /* UrgentHelpView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F00204; };
 		/* Views/Settings */
 		B1F0000C /* NotificationPermissionBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F0000C; };
 		B1F0000D /* ReceiverSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F0000D; };
@@ -155,6 +157,7 @@
 		B3U00013 /* AuthViewModelSignOutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00013; };
 		B3U00014 /* OfflineSessionRestoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00014; };
 		B3U00015 /* OnboardingViewModelFamilyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00015; };
+		B3U00016 /* UrgentRequestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3U00016; };
 		/* Widget extension sources */
 		B5F00001 /* DailyOKWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5F00001; };
 		B5F00002 /* CheckInWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5F00002; };
@@ -225,6 +228,7 @@
 		F1B00006 /* DailyOKAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyOKAlert.swift; sourceTree = "<group>"; };
 		F1B00200 /* CareNote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CareNote.swift; sourceTree = "<group>"; };
 		F1B00007 /* DailyOKError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyOKError.swift; sourceTree = "<group>"; };
+		F1B00020 /* UrgentRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UrgentRequest.swift; sourceTree = "<group>"; };
 		/* Services */
 		F1C00001 /* AnalyticsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalyticsService.swift; sourceTree = "<group>"; };
 		F1C00002 /* AuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthService.swift; sourceTree = "<group>"; };
@@ -272,6 +276,7 @@
 		F1F00010 /* ReceiverSetupGuideView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiverSetupGuideView.swift; sourceTree = "<group>"; };
 		F1F0000B /* ReceiverHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiverHomeView.swift; sourceTree = "<group>"; };
 		F1F00203 /* HealthSharingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthSharingView.swift; sourceTree = "<group>"; };
+		F1F00204 /* UrgentHelpView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UrgentHelpView.swift; sourceTree = "<group>"; };
 		F1F0000C /* NotificationPermissionBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationPermissionBanner.swift; sourceTree = "<group>"; };
 		F1F0000D /* ReceiverSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiverSettingsView.swift; sourceTree = "<group>"; };
 		F1F0000E /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -353,6 +358,7 @@
 		F3U00013 /* AuthViewModelSignOutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthViewModelSignOutTests.swift; sourceTree = "<group>"; };
 		F3U00014 /* OfflineSessionRestoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineSessionRestoreTests.swift; sourceTree = "<group>"; };
 		F3U00015 /* OnboardingViewModelFamilyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingViewModelFamilyTests.swift; sourceTree = "<group>"; };
+		F3U00016 /* UrgentRequestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UrgentRequestTests.swift; sourceTree = "<group>"; };
 		/* Widget extension */
 		F5F00001 /* DailyOKWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyOKWidgetBundle.swift; sourceTree = "<group>"; };
 		F5F00002 /* CheckInWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckInWidget.swift; sourceTree = "<group>"; };
@@ -715,6 +721,7 @@
 				F1B00006 /* DailyOKAlert.swift */,
 				F1B00200 /* CareNote.swift */,
 				F1B00007 /* DailyOKError.swift */,
+				F1B00020 /* UrgentRequest.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -852,6 +859,7 @@
 			children = (
 				F1F0000B /* ReceiverHomeView.swift */,
 				F1F00203 /* HealthSharingView.swift */,
+				F1F00204 /* UrgentHelpView.swift */,
 			);
 			path = Receiver;
 			sourceTree = "<group>";
@@ -898,6 +906,7 @@
 				F3U00013 /* AuthViewModelSignOutTests.swift */,
 				F3U00014 /* OfflineSessionRestoreTests.swift */,
 				F3U00015 /* OnboardingViewModelFamilyTests.swift */,
+				F3U00016 /* UrgentRequestTests.swift */,
 			);
 			path = DailyOKTests;
 			sourceTree = "<group>";
@@ -1115,6 +1124,7 @@
 				B1B00006 /* DailyOKAlert.swift in Sources */,
 				B1B00200 /* CareNote.swift in Sources */,
 				B1B00007 /* DailyOKError.swift in Sources */,
+				B1B00020 /* UrgentRequest.swift in Sources */,
 				B1C00001 /* AnalyticsService.swift in Sources */,
 				B1C00002 /* AuthService.swift in Sources */,
 				B1C00003 /* CheckInService.swift in Sources */,
@@ -1151,6 +1161,7 @@
 				B1F00010 /* ReceiverSetupGuideView.swift in Sources */,
 				B1F0000B /* ReceiverHomeView.swift in Sources */,
 				B1F00203 /* HealthSharingView.swift in Sources */,
+				B1F00204 /* UrgentHelpView.swift in Sources */,
 				B1F0000C /* NotificationPermissionBanner.swift in Sources */,
 				B1F0000D /* ReceiverSettingsView.swift in Sources */,
 				B1F0000E /* SettingsView.swift in Sources */,
@@ -1233,6 +1244,7 @@
 				B3U00013 /* AuthViewModelSignOutTests.swift in Sources */,
 				B3U00014 /* OfflineSessionRestoreTests.swift in Sources */,
 				B3U00015 /* OnboardingViewModelFamilyTests.swift in Sources */,
+				B3U00016 /* UrgentRequestTests.swift in Sources */,
 				B3U00012 /* CheckInServiceTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

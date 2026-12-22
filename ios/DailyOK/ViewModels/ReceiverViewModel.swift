@@ -2,6 +2,43 @@ import SwiftUI
 import os
 import Supabase
 
+/// What the "I need help" path calls outside the view model, as a seam so tests
+/// can drive every outcome without a session or a network.
+struct UrgentRequestDependencies {
+    var resolveFamilyId: @MainActor () async throws -> UUID?
+    var send: @MainActor (_ familyId: UUID, _ kind: UrgentRequestKind, _ slotKey: String?) async throws -> UrgentSendResult
+    /// Runs only once somebody has been told.
+    var recordSent: @MainActor () async -> Void
+    var isOnline: @MainActor () -> Bool
+
+    @MainActor
+    static var live: UrgentRequestDependencies {
+        UrgentRequestDependencies(
+            resolveFamilyId: {
+                if let snapshot = SharedCheckInStore.load(), let id = UUID(uuidString: snapshot.familyId) {
+                    return id
+                }
+                let deadline = Date().addingTimeInterval(CheckInService.urgentSendBudget)
+                return try await NetworkRetry.withDeadline(deadline) {
+                    try await FamilyService.shared.getFamily()?.id
+                }
+            },
+            send: { familyId, kind, slotKey in
+                // Offline, one quick try is enough: the monitor may be wrong,
+                // but waiting on backoff only delays "call someone".
+                try await CheckInService.shared.sendUrgentResponse(
+                    familyId: familyId,
+                    responseType: kind.responseType,
+                    slotKey: slotKey,
+                    maxAttempts: OfflineCheckInService.shared.isOnline ? 3 : 1
+                )
+            },
+            recordSent: { await ReceiverCheckInAftermath.record(at: Date()) },
+            isOnline: { OfflineCheckInService.shared.isOnline }
+        )
+    }
+}
+
 @MainActor
 final class ReceiverViewModel: ObservableObject {
     @Published var hasCheckedInToday = false
@@ -46,6 +83,13 @@ final class ReceiverViewModel: ObservableObject {
     /// True while an undo network call is in flight.
     @Published var isUndoing = false
 
+    /// Where the receiver's "I need help" / "Call me" request stands.
+    @Published var urgentState: UrgentRequestState = .idle
+    /// Who to phone if that request does not get through.
+    @Published var urgentContact: UrgentContact?
+    /// Overridden by tests; nil means the live services.
+    var urgentDependencies: UrgentRequestDependencies?
+
     /// Minutes a snooze defers the request, and the server-side snooze cap.
     static let snoozeMinutes = 15
     private static let maxSnoozes = 3
@@ -70,8 +114,17 @@ final class ReceiverViewModel: ObservableObject {
     /// and no mood has been recorded yet.
     var shouldPromptForMood: Bool {
         guard receiverSettings?.moodTrackingEnabled == true else { return false }
-        guard let checkIn = lastCheckIn, checkIn.mood == nil else { return false }
+        guard let checkIn = lastCheckIn, checkIn.mood == nil, !lastResponseWasUrgent else { return false }
         return selectedMood == nil
+    }
+
+    /// Today's latest response asked for help or a call. The server stores that
+    /// row even when nobody could be reached, so the home screen must not read it
+    /// as "you're all set, your family has been notified". An I'm OK saved offline
+    /// is newer than `lastCheckIn`, so it wins.
+    var lastResponseWasUrgent: Bool {
+        guard !checkInSavedOffline, let type = lastCheckIn?.responseType else { return false }
+        return type != .ok
     }
 
     /// Coalesce reload triggers. `loadStatus` is invoked from `.task`,
@@ -108,6 +161,8 @@ final class ReceiverViewModel: ObservableObject {
         familyId = family.id
 
         guard let session = try? await SupabaseService.shared.client.auth.session else { return }
+        let receiverId = session.user.id
+        Task { await refreshUrgentContact(receiverId: receiverId, familyId: family.id) }
 
         struct TimezoneOnly: Decodable { let timezone: String? }
         let tzRow: TimezoneOnly? = try? await SupabaseService.shared.client
@@ -241,6 +296,7 @@ final class ReceiverViewModel: ObservableObject {
               let cachedFamily = UUID(uuidString: snapshot.familyId),
               let cachedReceiver = UUID(uuidString: snapshot.receiverId) else { return }
         familyId = cachedFamily
+        if urgentContact == nil { urgentContact = UrgentContactStore.load(for: cachedReceiver) }
         // Recomputed every time, never only set: this object outlives scene
         // phases, so an offline receiver who checked in yesterday must be
         // offered the button again after midnight.
@@ -625,6 +681,8 @@ final class ReceiverViewModel: ObservableObject {
             selectedMood = nil
             actionMessage = nil
             if let checkIn {
+                // They are OK now: stop showing an earlier request as unsent.
+                if case .notSent = urgentState { urgentState = .idle }
                 lastCheckIn = checkIn
                 checkInSavedOffline = false
                 // Open the undo grace window for an accidental tap — only for a
@@ -651,6 +709,67 @@ final class ReceiverViewModel: ObservableObject {
         }
 
         isCheckingIn = false
+    }
+
+    // MARK: - I need help / Call me
+
+    /// Ask the family for help or a call, whether or not today's check-in is
+    /// done. Ends in `.sent` only when the server says someone was told;
+    /// everything else is `.notSent`, and nothing is queued for later.
+    func sendUrgentRequest(_ kind: UrgentRequestKind) async {
+        if case .sending = urgentState { return }
+        urgentState = .sending(kind)
+        let deps = urgentDependencies ?? .live
+
+        do {
+            var knownFamilyId = familyId
+            if knownFamilyId == nil { knownFamilyId = try await deps.resolveFamilyId() }
+            guard let target = knownFamilyId else {
+                urgentState = .notSent(kind, deps.isOnline() ? .failed : .offline)
+                return
+            }
+            let slotKey = receiverSettings.flatMap { Self.currentSlotKey(for: $0) }
+            let result = try await deps.send(target, kind, slotKey)
+
+            guard result.alerted == true else {
+                urgentState = .notSent(kind, result.alerted == false ? .nobodyReached : .unconfirmed)
+                return
+            }
+            urgentState = .sent(kind)
+            hasPendingRequest = false
+            if let checkIn = result.checkIn {
+                lastCheckIn = checkIn
+                hasCheckedInToday = true
+                checkInSavedOffline = false
+                selectedMood = nil
+                clearStaleMessages()
+            }
+            await deps.recordSent()
+        } catch {
+            Log.receiver.error("Urgent request not sent: \(error.localizedDescription, privacy: .public)")
+            urgentState = .notSent(kind, UrgentRequestFailure(error: error, isOnline: deps.isOnline()))
+        }
+    }
+
+    /// Back to the choices. Ignored mid-send, so a request in flight always
+    /// reports how it ended.
+    func resetUrgentRequest() {
+        if case .sending = urgentState { return }
+        urgentState = .idle
+    }
+
+    /// Keep a number to call, saved on the phone for when there is no data.
+    private func refreshUrgentContact(receiverId: UUID, familyId: UUID) async {
+        if urgentContact == nil { urgentContact = UrgentContactStore.load(for: receiverId) }
+        // A failed lookup keeps the saved number.
+        guard let members = try? await FamilyService.shared.getFamilyMembers(familyId: familyId) else { return }
+        let contact = UrgentContact.choose(from: members, excluding: receiverId)
+        urgentContact = contact
+        if let contact {
+            UrgentContactStore.save(contact, for: receiverId)
+        } else {
+            UrgentContactStore.remove(for: receiverId)
+        }
     }
 
     private func markSavedOffline() {
