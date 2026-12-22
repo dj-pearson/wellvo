@@ -152,18 +152,12 @@ jobs:
     # SwiftLint job, but it is gated on vars.RUNNER_MACOS (a self-hosted runner
     # that is not registered), so until now no PR was ever linted.
     #
-    # NON-BLOCKING for now (continue-on-error). .swiftlint.yml makes force_try
-    # an error, and DailyOKTests still has six `try!` calls (ModelTests.swift x2,
-    # ScheduleResolverTests.swift x4), so a blocking job would be red on every
-    # iOS PR from day one. Burn those down, then delete continue-on-error.
-    #
     # The skip condition also keeps this out of the workflow_call run from
     # ios-build-deploy.yml, whose event is a push.
     name: SwiftLint
     if: github.event_name == 'pull_request'
     runs-on: macos-15
     timeout-minutes: 10
-    continue-on-error: true
 
     steps:
       - name: Checkout code

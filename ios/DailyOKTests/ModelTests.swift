@@ -236,7 +236,7 @@ final class ModelTests: XCTestCase {
 
     // MARK: - Snooze state (US-IOS114)
 
-    private func makeRequest(snoozedUntil: Date?) -> CheckInRequest {
+    private func makeRequest(snoozedUntil: Date?) throws -> CheckInRequest {
         var dict: [String: Any] = [
             "id": UUID().uuidString,
             "family_id": UUID().uuidString,
@@ -251,27 +251,27 @@ final class ModelTests: XCTestCase {
             let f = ISO8601DateFormatter()
             dict["snoozed_until"] = f.string(from: snoozedUntil)
         }
-        let data = try! JSONSerialization.data(withJSONObject: dict)
+        let data = try JSONSerialization.data(withJSONObject: dict)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try! decoder.decode(CheckInRequest.self, from: data)
+        return try decoder.decode(CheckInRequest.self, from: data)
     }
 
-    func testSnoozedRequestIsNotActivelyPending() {
+    func testSnoozedRequestIsNotActivelyPending() throws {
         let now = Date(timeIntervalSince1970: 1_750_000_000)
-        let req = makeRequest(snoozedUntil: now.addingTimeInterval(15 * 60))
+        let req = try makeRequest(snoozedUntil: now.addingTimeInterval(15 * 60))
         XCTAssertFalse(ReceiverViewModel.isActivelyPending(req, now: now))
     }
 
-    func testElapsedSnoozeRequestIsActivelyPending() {
+    func testElapsedSnoozeRequestIsActivelyPending() throws {
         let now = Date(timeIntervalSince1970: 1_750_000_000)
-        let req = makeRequest(snoozedUntil: now.addingTimeInterval(-60))
+        let req = try makeRequest(snoozedUntil: now.addingTimeInterval(-60))
         XCTAssertTrue(ReceiverViewModel.isActivelyPending(req, now: now))
     }
 
-    func testUnsnoozedRequestIsActivelyPending() {
+    func testUnsnoozedRequestIsActivelyPending() throws {
         let now = Date(timeIntervalSince1970: 1_750_000_000)
-        XCTAssertTrue(ReceiverViewModel.isActivelyPending(makeRequest(snoozedUntil: nil), now: now))
+        XCTAssertTrue(try ReceiverViewModel.isActivelyPending(makeRequest(snoozedUntil: nil), now: now))
     }
 
     func testNilRequestIsNotActivelyPending() {
