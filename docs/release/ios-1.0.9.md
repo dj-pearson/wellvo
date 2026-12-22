@@ -121,8 +121,7 @@ is **No** for every line.
 - **Email provider.** Resend gets an address and an alert text once alert emails are on. That is
   still Email Address for App Functionality, so no answer changes (`docs/COMPLIANCE_AUDIT.md`
   section 5.7).
-- **Open:** the privacy policy on the website doesn't mention the battery level. It needs a
-  sentence, under the notice rules the policy sets for itself.
+- **Battery level.** The website's privacy policy names it since this release.
 
 ## Notes for the reviewer
 

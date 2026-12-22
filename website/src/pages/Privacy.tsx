@@ -61,6 +61,11 @@ export default function Privacy() {
                 optional mood selection (happy, neutral, or tired).
               </li>
               <li>
+                <strong>Battery Level:</strong> The app sends the phone&rsquo;s battery level
+                with check-ins and from time to time while it is in use, so the family can be
+                told when a Receiver&rsquo;s phone is about to run out.
+              </li>
+              <li>
                 <strong>Optional Location:</strong> If a Receiver enables the location feature,
                 we collect approximate coordinates (typically accurate to ~100 meters) attached
                 to a check-in or significant change in location, so the family group knows the
