@@ -1,5 +1,6 @@
 /**
- * alert-fanout.ts wired to APNs, FCM, Twilio and the database (TOP-001).
+ * alert-fanout.ts wired to APNs, FCM, Twilio, email and the database (TOP-001,
+ * TOP-012).
  */
 
 import { supabaseAdmin } from "./supabase.ts";
@@ -10,6 +11,8 @@ import type { FCMPayload } from "./fcm.ts";
 import { sendSMS } from "./sms.ts";
 import { logError, logWarn } from "./logger.ts";
 import { deactivatePushToken } from "./push-tokens.ts";
+import { sendAlertEmail } from "./alert-email.ts";
+import type { AlertEmail } from "./alert-email.ts";
 import { fanOutAlert } from "./alert-fanout.ts";
 import type { AlertRecipient, FanOutResult } from "./alert-fanout.ts";
 
@@ -18,6 +21,8 @@ export interface AlertMessage {
   apnsOptions?: { priority?: number; collapseId?: string };
   fcm: FCMPayload;
   sms: string;
+  /** Goes to the recipients who turned alert emails on. Omit for none. */
+  email?: AlertEmail;
 }
 
 export async function deliverAlert(options: {
@@ -29,6 +34,8 @@ export async function deliverAlert(options: {
   checkinRequestId?: string | null;
   /** Rows an earlier attempt left, by user id: updated instead of adding another. */
   existingRowIds?: Map<string, string>;
+  /** Users whose email an earlier attempt sent: counts as sent, not sent again. */
+  alreadyEmailed?: ReadonlySet<string>;
   /** The caller decides whether reaching nobody is an error. */
   callerReportsFailure?: boolean;
   path: string;
@@ -63,6 +70,11 @@ export async function deliverAlert(options: {
     async sendSMS(phone, recipient) {
       const sms = await sendSMS(phone, messageFor(recipient).sms);
       return { success: sms.success, reason: sms.error, final: sms.final };
+    },
+    sendEmail(recipient) {
+      if (options.alreadyEmailed?.has(recipient.userId)) return Promise.resolve({ success: true });
+      const { email } = messageFor(recipient);
+      return email ? sendAlertEmail(recipient, email) : Promise.resolve(null);
     },
     async writeLog(row) {
       const rowId = existingRowIds?.get(row.user_id);

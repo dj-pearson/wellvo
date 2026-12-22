@@ -276,6 +276,7 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
         receiver_id,
       }),
       sms: buildEscalationSMS(name, "owner_alert"),
+      email: { kind: "missed_checkin", title, text, receiverName: name, checkinRequestId: request_id },
     });
   }
 
@@ -316,6 +317,7 @@ export async function handleEscalationTick(req: Request, _auth: AuthResult): Pro
         receiver_id,
       }),
       sms: buildEscalationSMS(name, "viewer_alert"),
+      email: { kind: "missed_checkin", title, text, receiverName: name, checkinRequestId: request_id },
     },
   );
 }
@@ -351,14 +353,14 @@ async function runStep(
   if (request_id) {
     const { data, error } = await supabaseAdmin
       .from("notification_log")
-      .select("id, user_id, type, status")
+      .select("id, user_id, type, status, error_message")
       .eq("checkin_request_id", request_id)
       .in("type", ["escalation", "owner_alert", "viewer_alert"]);
     // Unread, everyone counts as not told: a repeated alert beats a missing one.
     if (error) logWarn("Could not read earlier alert outcomes", { path: PATH, error: error.message });
     prior = data ?? [];
   }
-  const { toSend, alreadyReached, existingRowIds } = planResend(recipients, prior);
+  const { toSend, alreadyReached, existingRowIds, alreadyEmailed } = planResend(recipients, prior);
 
   const sms = role === "receiver" || toSend.length === 0
     ? { enabled: false, failed: false }
@@ -369,6 +371,7 @@ async function runStep(
     smsEnabled: sms.enabled,
     checkinRequestId: request_id,
     existingRowIds,
+    alreadyEmailed,
     callerReportsFailure: true,
     path: PATH,
   });
@@ -377,6 +380,7 @@ async function runStep(
     role,
     recipients: recipients.length,
     reached: alreadyReached + sent.reached,
+    emailedOnly: sent.emailedOnly,
     unreachedRetryable: sent.unreachedRetryable,
     settingsFailed: sms.failed,
     ownerReached: ownerWasReached(prior),

@@ -35,12 +35,14 @@ import { checkRateLimit, checkServiceRoleRateLimit, PG_CRON_ROUTES } from "./sha
 import { logInfo, logError, withRequestLogging } from "./shared/logger.ts";
 import { buildCommit } from "./shared/build-commit.ts";
 import { isBelowMinimum, forceUpdatePayload } from "./shared/config.ts";
+import { reportEmailConfig } from "./shared/email.ts";
 import { initSentry } from "./shared/sentry.ts";
 import { subscriptionVerificationMode } from "./shared/subscription-verification.ts";
 
 // Initialize error reporting before we start serving so every logError() and
 // the top-level handler catch routes to the Daily OK Sentry project.
 initSentry();
+reportEmailConfig();
 
 // Import function handlers
 import { handleSendCheckinNotification } from "./functions/send-checkin-notification/index.ts";
@@ -68,6 +70,7 @@ import { handleAdminSocial } from "./functions/admin-social/index.ts";
 import { handleGenerateNextArticle } from "./functions/generate-next-article/index.ts";
 import { handleIngestMetrics } from "./functions/ingest-metrics/index.ts";
 import { handleSendDigest } from "./functions/send-digest/index.ts";
+import { EMAIL_LINK_PATHS, handleEmailLink } from "./functions/email-links/index.ts";
 import { dispatchHealth } from "./functions/dispatch-health/index.ts";
 
 const BUILD_COMMIT = buildCommit((name) => Deno.env.get(name));
@@ -208,6 +211,12 @@ async function handler(req: Request): Promise<Response> {
     if (contentLength && parseInt(contentLength, 10) > limit) {
       return jsonWithCors({ error: "Request body too large" }, 413, req);
     }
+  }
+
+  // Pages opened from an email. The signed token in the link is the only
+  // credential, and no other site has a reason to call them, so no CORS.
+  if (EMAIL_LINK_PATHS.has(path)) {
+    return await withRequestLogging(path, undefined, () => handleEmailLink(req));
   }
 
   // CORS preflight

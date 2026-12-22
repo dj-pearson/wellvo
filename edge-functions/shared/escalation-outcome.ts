@@ -10,7 +10,7 @@
  *     next_retry_at. It answers 503 only when no log row could be written.
  */
 
-import { buildAlertLogRow, LOG_TYPE } from "./alert-fanout.ts";
+import { buildAlertLogRow, EMAIL_ONLY, LOG_TYPE } from "./alert-fanout.ts";
 import type { AlertRecipient, ChannelFailure } from "./alert-fanout.ts";
 
 /** A notification_log row an earlier attempt or step left for this request. */
@@ -19,27 +19,37 @@ export interface PriorRow {
   user_id: string;
   type: string;
   status: string;
+  error_message?: string | null;
 }
 
 export interface ResendPlan {
-  /** Not told yet. */
+  /** Not told yet, or told by email alone. */
   toSend: AlertRecipient[];
   alreadyReached: number;
-  /** user id -> the failed row to update. */
+  /** user id -> the row to update. */
   existingRowIds: Map<string, string>;
+  /** Those in toSend who have the email already. */
+  alreadyEmailed: Set<string>;
+}
+
+/** "delivered" is not one: that comes from the phone. */
+function byEmailOnly(row: PriorRow): boolean {
+  return row.status === "sent" && (row.error_message ?? "").startsWith(EMAIL_ONLY);
 }
 
 /** On a resend, leave alone whoever an earlier attempt of this step reached. */
 export function planResend(recipients: AlertRecipient[], prior: PriorRow[]): ResendPlan {
-  const plan: ResendPlan = { toSend: [], alreadyReached: 0, existingRowIds: new Map() };
+  const plan: ResendPlan = { toSend: [], alreadyReached: 0, existingRowIds: new Map(), alreadyEmailed: new Set() };
   for (const r of recipients) {
     const rows = prior.filter((p) => p.user_id === r.userId && p.type === LOG_TYPE[r.role]);
-    if (rows.some((p) => p.status !== "failed")) {
+    if (rows.some((p) => p.status !== "failed" && !byEmailOnly(p))) {
       plan.alreadyReached++;
       continue;
     }
     plan.toSend.push(r);
-    if (rows.length > 0) plan.existingRowIds.set(r.userId, rows[0].id);
+    const emailed = rows.find(byEmailOnly);
+    if (emailed) plan.alreadyEmailed.add(r.userId);
+    if (rows.length > 0) plan.existingRowIds.set(r.userId, (emailed ?? rows[0]).id);
   }
   return plan;
 }
@@ -53,7 +63,13 @@ export interface StepResult {
   recipients: number;
   /** By this attempt or an earlier one. */
   reached: number;
-  /** Someone not reached might be reached next time. */
+  /**
+   * How many of `reached` have it by email alone. They are told, but nothing
+   * moves slower for it than if they had no email (TOP-012): their phone is
+   * tried again, and the viewers do not wait for the owner to open an inbox.
+   */
+  emailedOnly?: number;
+  /** Someone not reached on their phone might be next time. */
   unreachedRetryable: boolean;
   /** Whether SMS was allowed could not be read. */
   settingsFailed: boolean;
@@ -71,10 +87,11 @@ export interface StepDecision {
 }
 
 export function decideStep(s: StepResult): StepDecision {
-  const someoneUnreached = s.reached < s.recipients;
+  const onPhone = s.reached - (s.emailedOnly ?? 0);
+  const someoneUnreached = onPhone < s.recipients;
   return {
     resend: someoneUnreached && (s.unreachedRetryable || s.settingsFailed),
-    bringForwardViewers: s.role === "owner" && s.reached === 0,
+    bringForwardViewers: s.role === "owner" && onPhone === 0,
     nobodyReached: s.role === "viewer" && s.reached === 0 && !s.ownerReached,
   };
 }

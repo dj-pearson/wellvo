@@ -164,3 +164,39 @@ Deno.test("a failed attempt is retryable; having nothing to try is not", async (
   );
   assertEquals(await retryable({ ...noTokens, getPhone: () => Promise.reject(new Error("db down")) }, true), true);
 });
+
+// TOP-012: email is a channel only for the people who get it.
+
+const pushOff = { getPushTokens: () => Promise.resolve([]) };
+
+Deno.test("someone who gets no email is judged by the other channels alone", async () => {
+  const { deps } = harness({ ...pushOff, sendEmail: () => Promise.resolve(null) });
+  const result = await fanOutAlert([OWNER], deps, { sms: false });
+  assertEquals(result.rows[0].error_message, "no active push tokens");
+  assertEquals([result.reached, result.emailedOnly, result.retryable], [0, 0, false]);
+});
+
+Deno.test("an accepted email reaches someone, and is told apart from a phone", async () => {
+  const accepted = { sendEmail: () => Promise.resolve({ success: true }) };
+  const alone = await fanOutAlert([OWNER], harness({ ...pushOff, ...accepted }).deps, { sms: false });
+  assertEquals([alone.reached, alone.emailedOnly], [1, 1]);
+  assertEquals([alone.rows[0].status, alone.rows[0].error_message], ["sent", "by email only; no active push tokens"]);
+
+  const both = await fanOutAlert([OWNER], harness(accepted).deps, { sms: false });
+  assertEquals([both.reached, both.emailedOnly, both.rows[0].error_message], [1, 0, null]);
+});
+
+Deno.test("an email nobody accepted reaches no one", async () => {
+  const cases: [AlertDeps["sendEmail"], boolean, boolean, string][] = [
+    [() => Promise.resolve({ success: false, reason: "down" }), true, false, "email failed: down"],
+    [() => Promise.resolve({ success: false, reason: "bad", final: true }), false, true, "email failed: bad"],
+    [() => Promise.reject(new Error("boom")), true, false, "email failed: boom"],
+    [() => new Promise(() => {}), true, false, "email failed: no response within 20ms"],
+  ];
+  for (const [sendEmail, retryable, refused, reason] of cases) {
+    const result = await fanOutAlert([OWNER], harness({ ...pushOff, sendEmail }).deps, { sms: false, timeoutMs: 20 });
+    assertEquals([result.reached, result.emailedOnly], [0, 0]);
+    assertEquals([result.unreachedRetryable, result.emailRefused], [retryable, refused]);
+    assertEquals([result.rows[0].status, result.rows[0].error_message], ["failed", `no active push tokens; ${reason}`]);
+  }
+});

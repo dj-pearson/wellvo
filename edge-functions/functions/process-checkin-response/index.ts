@@ -653,6 +653,7 @@ async function sendUrgentAlert(
       notification_type: "urgent_alert",
     }),
     sms: buildUrgentSMS(message),
+    email: { kind: "urgent" as const, title, text: message, receiverName: displayName, alertId },
   };
 
   // No checkin_request_id on the log rows: escalation-tick reads rows that carry
@@ -662,7 +663,7 @@ async function sendUrgentAlert(
     (viewers.data ?? []).map((v: { user_id: string }) => v.user_id),
     receiverId,
   );
-  const { reached, retryable, smsRefused } = await deliverAlert({
+  const { reached, emailedOnly, retryable, smsRefused, emailRefused } = await deliverAlert({
     recipients,
     messageFor: () => alertMessage,
     smsEnabled: settings.data?.sms_escalation_enabled === true,
@@ -671,10 +672,11 @@ async function sendUrgentAlert(
 
   const outcome = urgentOutcome({
     reached,
+    emailedOnly,
     // A refused text or a retired phone will not work next time either, but the
     // 503 stays: the builds in the stores ignore `alerted`, so a 200 would tell
     // someone asking for help that their family knows.
-    retryable: retryable || smsRefused || !!settings.error ||
+    retryable: retryable || smsRefused || emailRefused || !!settings.error ||
       (reached === 0 && await everHadADevice(recipients.map((x) => x.userId))),
     recipientsUnknown: !!family.error || !!viewers.error,
   });
