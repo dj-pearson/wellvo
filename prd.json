@@ -5550,7 +5550,7 @@
       ],
       "priority": 192,
       "passes": false,
-      "notes": "BUILT AND REVIEWED 2026-12-22, not passed: waiting on the iOS Tests workflow and a look at the screens (largest text size, VoiceOver, small iPhone). Must ship after TOP-001 is deployed."
+      "notes": "BUILT AND REVIEWED 2026-12-22. Compiles, and all 20 UrgentRequestTests pass on a simulator (iOS Tests run 50933105541). Not passed: nobody has looked at the screens (standard, Simple and Kid modes, small iPhone, largest text size, VoiceOver). Must ship after TOP-001 is deployed."
     },
     {
       "id": "TOP-006",
@@ -5582,8 +5582,8 @@
         "No key, token or certificate private key is committed"
       ],
       "priority": 194,
-      "passes": false,
-      "notes": "BUILT AND REVIEWED 2026-12-22, not passed: waiting on the iOS Tests workflow. Migration 00058. Mode defaults to log; enforce would refuse every Play purchase until US-EDGE005's Play half exists."
+      "passes": true,
+      "notes": "DONE 2026-12-22. Migration 00058. iOS Tests run 50933105541 passed. Mode defaults to log; enforce would refuse every Play purchase until US-EDGE005's Play half exists. No real sandbox purchase made yet."
     },
     {
       "id": "TOP-008",
