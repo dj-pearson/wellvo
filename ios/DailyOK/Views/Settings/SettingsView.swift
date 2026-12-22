@@ -364,7 +364,9 @@ struct SettingsView: View {
         }
     }
 
-    @State private var settingsError: String?
+    @State private var settingsError: String? {
+        didSet { ReviewPromptService.noteError(settingsError) }
+    }
 
     private func exportUserData() async {
         guard let session = try? await SupabaseService.shared.client.auth.session else {
@@ -409,7 +411,9 @@ struct DataRetentionView: View {
     @State private var retentionDays: Int = 365
     @State private var isLoading = true
     @State private var showSaved = false
-    @State private var errorMessage: String?
+    @State private var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     /// True when the current value couldn't be read. We must NOT let the user
     /// Save in this state — saving would clobber the real server value with the
     /// 365 default (US-IOS094).

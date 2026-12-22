@@ -10,7 +10,9 @@ final class SubscriptionService: ObservableObject {
     @Published var purchasedProductIDs: Set<String> = []
     @Published var currentTier: SubscriptionTier = .free
     @Published var isLoading = false
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
 
     /// The grandfather deadline for a legacy Free-tier family, mirrored from the
     /// loaded `Family` so feature gating can honor it (US-IOS097). Set this when

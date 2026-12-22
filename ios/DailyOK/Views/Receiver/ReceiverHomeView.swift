@@ -9,6 +9,7 @@ struct ReceiverHomeView: View {
     @EnvironmentObject var authViewModel: AuthViewModel
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.requestReview) private var requestReview
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("receiver.simpleModeOffered") private var simpleModeOffered = false
     @State private var showSimpleModeOffer = false
@@ -220,6 +221,7 @@ struct ReceiverHomeView: View {
                 simpleModeOffered = true
                 showSimpleModeOffer = true
             }
+            await askForReview()
         }
         .alert("Make check-in easier?", isPresented: $showSimpleModeOffer) {
             Button("Turn On Simple Mode") {
@@ -236,7 +238,10 @@ struct ReceiverHomeView: View {
             if newPhase == .active {
                 // The sheet can be left open on "Sent" for hours.
                 viewModel.clearSentRequest(olderThan: ReceiverViewModel.urgentSentDisplaySeconds)
-                Task { await viewModel.loadStatus() }
+                Task {
+                    await viewModel.loadStatus()
+                    await askForReview()
+                }
             }
         }
         // When queued offline check-ins sync to the server, reload so the
@@ -268,6 +273,22 @@ struct ReceiverHomeView: View {
         } message: {
             Text("You'll stop receiving check-in notifications until you sign back in.")
         }
+    }
+
+    /// Asks for an App Store rating, only on 'For myself', and only when they come
+    /// back to the app with today's check-in done. Never after the tap itself.
+    private func askForReview() async {
+        guard solo != nil, viewModel.isGoodReviewMoment(for: .forMyself) else { return }
+        try? await Task.sleep(for: .seconds(ReviewPromptService.settleSeconds))
+        guard !Task.isCancelled, isCalm, await viewModel.confirmReviewMoment(for: .forMyself), isCalm else { return }
+        requestReview()
+        ReviewPromptService.shared.markPrompted()
+    }
+
+    /// A warning that nobody would be alerted is not a moment to ask in.
+    private var isCalm: Bool {
+        guard case .friends? = solo?.alertState else { return false }
+        return !authViewModel.biometricLocked && !showCelebration && ReviewPromptService.isScreenClear
     }
 
     /// Discreet menu — sign out + link into iOS notification settings.

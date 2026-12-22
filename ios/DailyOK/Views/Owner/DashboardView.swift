@@ -4,6 +4,7 @@ struct DashboardView: View {
     @StateObject private var viewModel = DashboardViewModel()
     @State private var showFirstReceiverWalkthrough = false
     @EnvironmentObject var appState: AppState
+    @EnvironmentObject private var authViewModel: AuthViewModel
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.requestReview) private var requestReview
 
@@ -152,14 +153,10 @@ struct DashboardView: View {
                     Task { await viewModel.loadDashboard() }
                 }
             }
-            // Present the App Store rating prompt when the view model flags a
-            // milestone. The service already gated/throttled the decision; we
-            // just show it and reset the flag.
-            .onChange(of: viewModel.shouldRequestReview) { _, shouldPrompt in
-                guard shouldPrompt else { return }
-                requestReview()
-                ReviewPromptService.shared.markPrompted()
+            .onChange(of: viewModel.shouldRequestReview) { _, isGoodMoment in
+                guard isGoodMoment else { return }
                 viewModel.shouldRequestReview = false
+                Task { await askForReview() }
             }
             // Reload when a queued offline check-in syncs (e.g. the owner is
             // also a receiver on the same device) so the card flips from
@@ -211,6 +208,22 @@ struct DashboardView: View {
             }
             .unreachedPromptAlert($viewModel.unreachedPrompt)
         }
+    }
+
+    /// Asks for an App Store rating if the dashboard stays calm for a moment.
+    /// Viewers are not asked: they can't read a missed request, so for them a bad
+    /// week can look like a good one.
+    private func askForReview() async {
+        guard appState.currentUserRole == .owner else { return }
+        try? await Task.sleep(for: .seconds(ReviewPromptService.settleSeconds))
+        guard isCalm, await viewModel.confirmReviewMoment(), isCalm else { return }
+        requestReview()
+        ReviewPromptService.shared.markPrompted()
+    }
+
+    private var isCalm: Bool {
+        appState.selectedTab == .dashboard && !authViewModel.biometricLocked
+            && ReviewPromptService.isScreenClear
     }
 
     private var alertsPresent: Bool {

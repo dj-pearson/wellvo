@@ -60,12 +60,16 @@ final class AuthViewModel: ObservableObject {
             }
         }
     }
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     @Published var isLoading = false
 
     // Account deletion
     @Published private(set) var isDeletingAccount = false
-    @Published var accountDeletionError: String?
+    @Published var accountDeletionError: String? {
+        didSet { ReviewPromptService.noteError(accountDeletionError) }
+    }
 
     // Sign-up fields
     @Published var email = ""

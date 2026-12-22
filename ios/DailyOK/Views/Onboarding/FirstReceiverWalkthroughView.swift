@@ -13,7 +13,9 @@ struct FirstReceiverWalkthroughView: View {
     @State private var phone = ""
     @State private var checkinTime = Self.defaultCheckinTime
     @State private var isLoading = false
-    @State private var errorMessage: String?
+    @State private var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     /// Drives the native Messages composer once the invite record exists.
     @State private var pendingInvite: InviteDetails?
     @FocusState private var focusedField: FormField?

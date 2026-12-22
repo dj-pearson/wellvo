@@ -39,7 +39,9 @@ final class SoloSetupViewModel: ObservableObject {
     @Published var name: String
     @Published var checkinTime: Date
     @Published private(set) var isLoading = false
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     @Published private(set) var notificationDenied = false
     /// Set once the server has made the family solo with this user's schedule.
     @Published private(set) var familyId: UUID?

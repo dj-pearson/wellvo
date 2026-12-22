@@ -68,7 +68,9 @@ final class SoloHomeViewModel: ObservableObject {
     /// The latest load failed: what is in `snapshot` may no longer be true.
     @Published private(set) var loadFailed = false
     @Published private(set) var isWorking = false
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     @Published var sheet: SoloSheet?
     /// This family is no longer solo, stopped here or on another phone.
     @Published private(set) var hasLeft = false

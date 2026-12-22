@@ -34,6 +34,7 @@ import { verifyRequest, type AuthResult } from "./shared/auth.ts";
 import { checkRateLimit, checkServiceRoleRateLimit, PG_CRON_ROUTES } from "./shared/rate-limiter.ts";
 import { logInfo, logError, withRequestLogging } from "./shared/logger.ts";
 import { buildCommit } from "./shared/build-commit.ts";
+import { healthReport } from "./shared/health.ts";
 import { isBelowMinimum, forceUpdatePayload } from "./shared/config.ts";
 import { reportEmailConfig } from "./shared/email.ts";
 import { initSentry } from "./shared/sentry.ts";
@@ -213,7 +214,7 @@ async function handler(req: Request): Promise<Response> {
 
   // Health check (no auth required)
   if (path === "/health") {
-    return jsonWithCors({ status: "ok", service: "dailyok-edge-functions", commit: BUILD_COMMIT }, 200, req);
+    return jsonWithCors(healthReport(BUILD_COMMIT), 200, req);
   }
 
   // Are prompts still going out? Separate from /health, which decides whether

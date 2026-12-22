@@ -25,7 +25,9 @@ struct ReceiverSettingsView: View {
     @State private var loadFailed = false
     @State private var isSaving = false
     @State private var showSavedConfirmation = false
-    @State private var errorMessage: String?
+    @State private var errorMessage: String? {
+        didSet { ReviewPromptService.noteError(errorMessage) }
+    }
     @State private var unreachedPrompt: UnreachedPrompt?
     @State private var receiverMode: ReceiverMode = .standard
     @State private var simpleMode = false
